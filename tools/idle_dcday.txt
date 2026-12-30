@@ -1,0 +1,2 @@
+0C1C8C98 0C1C8CBE wait
+0C1C7010 0C1C7012 wait, its call

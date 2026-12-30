@@ -1,0 +1,2 @@
+FROM docker.io/library/debian:trixie
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build git ca-certificates pkg-config python3 python3-numpy python3-pil libsdl2-dev libcurl4-openssl-dev libgl1-mesa-dev libgl1-mesa-dri libegl-dev libx11-dev libxext-dev libasound2-dev libudev-dev libzip-dev zlib1g-dev libvulkan-dev xvfb xauth xdotool verilator && rm -rf /var/lib/apt/lists/*

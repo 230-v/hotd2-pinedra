@@ -1,0 +1,14 @@
+# House of the Dead 2: its lines in MiSTer's OSD (pinedra_osd.py). New lines at a page's end, best at the file's end, so that saved choices keep their meaning
+crosshair1 = P1 crosshair: Auto, On, Off
+crosshair2 = P2 crosshair: Auto, On, Off
+aim1       = P1 aims with: Auto, Stick, Gun, Mouse
+aim2       = P2 aims with: Auto, Stick, Gun, Mouse
+aimspeed   = Aiming speed: Normal, Slower, Faster, Fastest
+reset      = Reset game
+[Gun calibration]
+calibrate1 = Calibrate P1 gun
+calibrate2 = Calibrate P2 gun
+[Cheats]
+chapter    = Start at chapter: 1, 2, 3, 4, 5, 6
+invincible = Invincible: Off, On
+onehit     = One hit kills: Off, On

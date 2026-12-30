@@ -1,0 +1,5 @@
+#!/bin/sh
+# m COMMAND: run on the MiSTer. Its address and password are in ../.mister (host; ask, a script that prints the password; known), which is not committed
+D=$(cd "$(dirname "$0")/../.mister" && pwd) || exit 1
+export SSH_ASKPASS=$D/ask SSH_ASKPASS_REQUIRE=force
+exec ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$D/known" -o PubkeyAuthentication=no -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPath="$D/c" -o ControlPersist=60 "$(cat "$D/host")" "$@"

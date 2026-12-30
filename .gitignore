@@ -1,0 +1,36 @@
+# the game's and the BIOS's data, and all that is made from it (translated code, pictures, memory copies): never here
+/game/data/
+/game/build/
+/game/out/
+/blocks/
+/frames/
+/play1/
+/prof*/
+/tr/*.bin
+/tr/*.lst
+/home/
+# other people's source and the build folders of the measuring emulator (tools/flycast_*.py make it from Flycast v2.7)
+/flycast/
+/build/*
+!/build/Containerfile
+# the tools' connection to the MiSTer (game/tools/m)
+/game/.mister
+__pycache__/
+/ref/
+/game/port/runtime/aica_tr_von.h
+/game/port/runtime/aica_tr_dc.h
+dcvo/save/
+dcvo/out/
+dcvo/build/
+dcvo/blocks/
+dcvo/tr/*.bin
+*.core
+stutter.*
+hotd/save/
+hotd/out/
+hotd/build/
+hotd/blocks/
+hotd/tr/*.bin
+/game/port/runtime/aica_tr_hotd.h
+*.zip
+/game/port/fights.profdata

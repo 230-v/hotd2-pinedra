@@ -1,0 +1,3 @@
+0C0216C0 0C0216E2 idle callback list
+0C056058 0C05607E wait for the flip
+0C056098 0C0560BE the same, second copy

@@ -1,0 +1,2 @@
+# function starts: F address size name. Filled in by the analysis
+F 0c021000 4 vo_entry

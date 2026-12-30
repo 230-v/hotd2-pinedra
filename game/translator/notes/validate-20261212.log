@@ -1,0 +1,9 @@
+validate: 1 the split interpreter and the port's own: the same registers and RAM after 200 million instructions
+validate: left out: rec_0c02e9c6.bin does not return here, interpreted or not
+validate: left out: rec_0c02f676.bin does not return here, interpreted or not
+validate: 2 x86: the program from its entry: 600000111 and 600000111 instructions; registers the same, RAM the same
+validate: 2 x86: recorded calls, 300 times each, strict: 30 of 30 the same (registers, RAM, store queue words); 58065292 instructions
+validate: 2 x86: calls beside the interpreter: 347 calls of 118 functions, 0 differ, 79113 writes compared
+validate: 3 ARM (qemu-arm): the program from its entry: 150000095 and 150000095 instructions; registers the same, RAM the same
+validate: 3 ARM (qemu-arm): recorded calls, 50 times each, strict: 30 of 30 the same (registers, RAM, store queue words); 9677870 instructions
+validate: 3 ARM (qemu-arm): calls beside the interpreter: 347 calls of 118 functions, 0 differ, 79113 writes compared

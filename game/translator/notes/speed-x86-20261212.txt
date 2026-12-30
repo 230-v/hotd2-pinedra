@@ -1,0 +1,24 @@
+== x86
+entry 100M: interpreted 221.27, translated 1948.89 million instructions a second: 8.81 times; 4.52 and 0.51 ns an instruction
+0c036806: interpreted 193.70, translated 1207.98 million instructions a second: 6.24 times; 5.16 and 0.83 ns an instruction
+0c0752c0: interpreted 133.23, translated 402.16 million instructions a second: 3.02 times; 7.51 and 2.49 ns an instruction
+0c072562: interpreted 173.98, translated 636.69 million instructions a second: 3.66 times; 5.75 and 1.57 ns an instruction
+0c0750a0: interpreted 128.29, translated 298.76 million instructions a second: 2.33 times; 7.79 and 3.35 ns an instruction
+== x86.locals
+entry 100M: interpreted 216.46, translated 1217.98 million instructions a second: 5.63 times; 4.62 and 0.82 ns an instruction
+0c036806: interpreted 190.23, translated 1245.70 million instructions a second: 6.55 times; 5.26 and 0.80 ns an instruction
+0c0752c0: interpreted 129.96, translated 350.23 million instructions a second: 2.69 times; 7.69 and 2.86 ns an instruction
+0c072562: interpreted 177.82, translated 710.90 million instructions a second: 4.00 times; 5.62 and 1.41 ns an instruction
+0c0750a0: interpreted 125.69, translated 315.42 million instructions a second: 2.51 times; 7.96 and 3.17 ns an instruction
+== x86.hostfloat
+entry 100M: interpreted 224.83, translated 1975.83 million instructions a second: 8.79 times; 4.45 and 0.51 ns an instruction
+0c036806: interpreted 204.06, translated 1570.33 million instructions a second: 7.70 times; 4.90 and 0.64 ns an instruction
+0c0752c0: interpreted 168.87, translated 874.64 million instructions a second: 5.18 times; 5.92 and 1.14 ns an instruction
+0c072562: interpreted 182.33, translated 851.16 million instructions a second: 4.67 times; 5.48 and 1.17 ns an instruction
+0c0750a0: interpreted 167.80, translated 685.22 million instructions a second: 4.08 times; 5.96 and 1.46 ns an instruction
+== x86.console
+entry 100M: interpreted 212.41, translated 1966.87 million instructions a second: 9.26 times; 4.71 and 0.51 ns an instruction
+0c036806: interpreted 178.65, translated 939.57 million instructions a second: 5.26 times; 5.60 and 1.06 ns an instruction
+0c0752c0: interpreted 106.49, translated 226.57 million instructions a second: 2.13 times; 9.39 and 4.41 ns an instruction
+0c072562: interpreted 151.21, translated 489.76 million instructions a second: 3.24 times; 6.61 and 2.04 ns an instruction
+0c0750a0: interpreted 94.19, translated 166.36 million instructions a second: 1.77 times; 10.62 and 6.01 ns an instruction

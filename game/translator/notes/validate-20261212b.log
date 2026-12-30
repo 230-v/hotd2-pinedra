@@ -1,0 +1,15 @@
+validate: 1 the split interpreter and the port's own: the same registers and RAM after 200 million instructions
+validate: left out: porttree/rec/rec_0c02e9c6.bin does not return here, interpreted or not
+validate: left out: porttree/rec/rec_0c02f676.bin does not return here, interpreted or not
+validate: 2 x86: the program from its entry: 600000111 and 600000111 instructions; registers the same, RAM the same
+validate: 2 x86: recorded calls, 300 times each, strict: 73 of 73 the same (registers, RAM, store queue words); 80323792 instructions
+validate: 2 x86: calls beside the interpreter: 635 calls of 124 functions, 0 differ, 155219 writes compared
+validate: 2 x86, registers in locals: the program from its entry: 300000098 and 300000098 instructions; registers the same, RAM the same
+validate: 2 x86, registers in locals: recorded calls, 100 times each, strict: 73 of 73 the same (registers, RAM, store queue words); 26774873 instructions
+validate: 2 x86, registers in locals: calls beside the interpreter: 635 calls of 124 functions, 0 differ, 155219 writes compared
+validate: 3 ARM (qemu-arm): the program from its entry: 150000095 and 150000095 instructions; registers the same, RAM the same
+validate: 3 ARM (qemu-arm): recorded calls, 50 times each, strict: 73 of 73 the same (registers, RAM, store queue words); 13387620 instructions
+validate: 3 ARM (qemu-arm): calls beside the interpreter: 635 calls of 124 functions, 0 differ, 155219 writes compared
+validate: 3 ARM (qemu-arm), registers in locals: the program from its entry: 100000015 and 100000015 instructions; registers the same, RAM the same
+validate: 3 ARM (qemu-arm), registers in locals: recorded calls, 30 times each, strict: 73 of 73 the same (registers, RAM, store queue words); 8032684 instructions
+validate: 3 ARM (qemu-arm), registers in locals: calls beside the interpreter: 608 calls of 106 functions, 0 differ, 137594 writes compared
