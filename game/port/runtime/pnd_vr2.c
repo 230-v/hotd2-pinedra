@@ -59,6 +59,9 @@
    test of that end. A core that is not there at the start, or does not take the session's first word (a load that
    did not come up): status 7 and a line for the player, from the device layer's dev_open (runtime 0.1.6). PND_STATS=N: every N frames the core's side (pnd_vr2_stats). */
 #define _GNU_SOURCE
+#if (defined(PORT_HOTD2) || defined(PORT_DCVO) || defined(PORT_VOARC)) && !defined(PORT_STATES)
+#define PORT_STATES 1                            /* (as port.h: this file does not include it) */
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -603,6 +606,13 @@ static void close_frame(int to_texture);
 /* a TA buffer of pvr.c's taken for a new frame's lists */
 void pnd_models_wait(void);
 int von_put(const void *data, uint32_t bytes);      /* von_worker.c: through the second core's queue */
+/* (2026-12-30, arcade House of the Dead 2) Kamui gives a picture up when the one before it takes the core too long: its lists are begun anew and an empty picture is started, which
+   flashed up as black: "flickers". Such a one (EMPTY bytes or less after a list thrown away) is drawn beside the screen, as the thrown one; the last good picture stays. n_hidden: how
+   many. And the framebuffers go round by the pictures shown, not by all: with two not shown the next would be drawn over the one on the screen */
+#define EMPTY_TA 4096u
+static int thrown;
+static unsigned long n_hidden;
+static uint32_t fb_turn;
 void pnd_vr2_list_init(int slot)
 {
     pnd_models_wait();
@@ -615,7 +625,7 @@ void pnd_vr2_list_init(int slot)
             osd_follow();                   /* the OSD's Video page, twice a second */
     }
     if (stream && open_k)
-        close_frame(1);                     /* a list init with no STARTRENDER since: that frame drawn, not shown */
+        close_frame(1), thrown = 1;         /* a list init with no STARTRENDER since: that frame drawn, not shown */
     ta_slot = slot % V_TA_N;
     ta_off[ta_slot] = 0;
     if (skip_mode < 0)
@@ -649,7 +659,7 @@ void pnd_vr2_list_init(int slot)
         dev_write(dv, blk, (const void *)(uintptr_t)PVR, 0x2000);
         uint32_t d[16] = { V_TA + (uint32_t)ta_slot * V_TA_SIZE, 0, blk, V_VRAM, blk + 0x2040, blk + 0x4000 };
         open_field = 0, open_turns = 0;
-        open_fb = pnd_fb(k % 3), open_fb_h = 480, open_stride = 640 * 4;
+        open_fb = pnd_fb(fb_turn % 3), open_fb_h = 480, open_stride = 640 * 4;
         if (field_on()) {
             int m = show_now();
             uint64_t w = scan_word();
@@ -670,7 +680,7 @@ void pnd_vr2_list_init(int slot)
                    lines stays interlaced, and a field on the other field's lines is still this picture */
                 uint32_t p = m == SHOW_FIELD && ((w >> 16) & 1) ? (uint32_t)((w >> 17) & 1) : 0;
                 open_field = 1 | p << 1;
-                open_fb = (pnd_fb(k % 3) + p * 4096u) | 1u | 2u;
+                open_fb = (pnd_fb(fb_turn % 3) + p * 4096u) | 1u | 2u;
                 open_fb_h = 240, open_stride = 8192;
             }
             open_turns = m == SHOW_WEAVE || m == SHOW_BOB;
@@ -809,6 +819,14 @@ uint8_t *pnd_vr2_ta_reserve(uint32_t bytes, int *dropped, uint32_t *at)
     return place;
 }
 
+/* the bytes in the picture that is open, all sent ones in it (pvr.c) */
+uint32_t pnd_vr2_begun(void)
+{
+    if (on != 1 || !open_k || skipping) return 0;
+    pnd_models_wait();
+    return ta_off[open_slot];
+}
+
 /* the calling CPU's write-combining buffers drained (the worker's, before a place it filled counts as filled) */
 void pnd_vr2_wc_drain(void)
 {
@@ -890,9 +908,11 @@ static void close_frame(int to_texture)
     };
     dev_submit(dv, ring, sizeof ring / 4);
     fr_slot[k & 7] = (uint32_t)open_slot, fr_len[k & 7] = ta_off[open_slot];
+    { extern void pnd_ev(int what, int arg); pnd_ev(to_texture ? 32 : 31, (int)(ta_off[open_slot] / 32)); }     /* PND_EVLOG: the picture's size, in 32 bytes (32: not shown) */
     fr_field[k & 7] = open_field;
     fr_fb[k & 7] = to_texture ? PND_FB3 : open_fb, fr_h[k & 7] = open_fb_h, fr_stride[k & 7] = to_texture ? 640 * 4 : open_stride;
     fr_turns[k & 7] = open_turns;
+    if (!to_texture) fb_turn++;
     open_k = 0;
 }
 
@@ -926,7 +946,10 @@ int pnd_vr2_render(int slot, int to_texture)
                 fprintf(stderr, "pnd_vr2: STARTRENDER of TA buffer %d, the open frame's is %d\n", slot, open_slot);
         }
         uint32_t k = open_k;
-        close_frame(to_texture);
+        const int empty = thrown && !to_texture && ta_off[open_slot] <= EMPTY_TA;
+        if (empty && n_hidden++ < 5) fprintf(stderr, "pnd_vr2: frame %u: %u bytes after a list thrown away: not shown\n", k, ta_off[open_slot]);
+        thrown = 0;
+        close_frame(to_texture || empty);
         if (to_texture)
             rtt_skipped++;
         shot(k);
@@ -1085,3 +1108,10 @@ void pnd_vr2_stats(unsigned long n)
     { extern void pnd_lost_stats(void); pnd_lost_stats(); }
     ta0 = ta_bytes, busy0 = busy_us, wait0 = dev_wait_us, rtt0 = rtt_skipped, skip0 = n_skipped;
 }
+#ifdef PORT_STATES                               /* save states (state.c) */
+int pnd_vr2_state_quiet(void)                    /* all the pictures sent are drawn and their ends raised, the one begun is empty */
+{
+    if (!ready || on != 1) return 1;
+    return (!open_k || !ta_off[open_slot]) && raised == started() && (int32_t)(dev_fence_read(dv) - started()) >= 0;
+}
+#endif

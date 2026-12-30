@@ -376,6 +376,9 @@ void sh4_tr_misses_write(void)
     fclose(f);
 }
 #endif
+#ifdef SH4_TR
+void sh4_tr_first(void) { if (miss_asked < 0) sh4_tr_init(); }       /* (state.c: before a state is loaded) */
+#endif
 static void sh4_run(void)
 {
 #ifdef SH4_TR

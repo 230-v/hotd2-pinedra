@@ -1279,6 +1279,9 @@ void aica_render_von(int32_t *out, int frames)
 {
     static int batch, over;
     static unsigned long seen;
+#ifdef PORT_STATES
+    { extern volatile int state_paused; if (state_paused) return; }     /* the OSD's Pause (state.c) */
+#endif
     if (!batch) {
         const char *e = getenv("PND_AICA_BATCH");
         batch = e ? atoi(e) : 16;
@@ -1405,3 +1408,13 @@ void aica_render(int32_t *out, int frames)
         out[f * 2 + 1] += r;
     }
 }
+#ifdef PORT_STATES                               /* save states (state.c) */
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+void aica_state_lock(int on) { if (on) pthread_mutex_lock(&arm_mutex); else pthread_mutex_unlock(&arm_mutex); }
+void aica_state(void)
+{
+    st_do(&arm, sizeof arm); st_do(ch, sizeof ch); st_do(timer_div, sizeof timer_div); st_do(&was_reset, sizeof was_reset);
+    if (st_loading()) tr_verify();
+}
+#endif

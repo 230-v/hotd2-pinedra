@@ -179,6 +179,7 @@ static void cd_set(int s) { sound_lock(); if (!(s == CD_PAUSED && cd.state != CD
 /* ---- the drive's calls ---- */
 enum { IDLE, BUSY, COMPLETE, CONTINUE };
 static struct { int state, cmd; uint32_t id, next, p[4], res[4]; uint32_t fad, left, off, total; int ended; } gd = { .next = 1 };
+static uint32_t mode[4] = { 0, 8192, 1024, 2048 };       /* the sectors' format */
 static int drive = 1;                            /* 1 paused, 2 standby, 3 playing */
 static void put(uint32_t a, uint32_t v) { if (a) U32(PORT_CANON(a)) = v; }
 static uint32_t toc_word(int i, uint32_t fad) { return (uint32_t)(track[i].data ? 0x41 : 0x01) << 24 | fad; }
@@ -294,7 +295,6 @@ static int32_t drive_call(int32_t r4, int32_t r5, int32_t r6, int32_t r7)
     case 8: if ((uint32_t)r4 != gd.id || gd.state == IDLE) return -1; gd.left = 0, gd.state = COMPLETE; return 0;
     case 9: gd.state = IDLE, gd.left = 0; return 0;
     case 10: {                                   /* the sectors' format: asked or set */
-        static uint32_t mode[4] = { 0, 8192, 1024, 2048 };
         const uint32_t a = PORT_CANON((uint32_t)r4);
         for (int i = 1; i < 4; i++) if (U32(a) == 1) U32(a + 4 * i) = mode[i]; else mode[i] = U32(a + 4 * i);
         return 0;
@@ -303,6 +303,19 @@ static int32_t drive_call(int32_t r4, int32_t r5, int32_t r6, int32_t r7)
     }
 }
 
+#ifdef PORT_STATES                               /* save states (state.c): the drive; not the console's flash and not the memory card, which stay the player's as they are */
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+void dc_disc_state(void)
+{
+    st_do(&cur_fad, 4); st_do(&drive, sizeof drive); st_do(&gd, sizeof gd); st_do(mode, sizeof mode);
+    sound_lock();
+    int s = cd.state, rep = cd.repeats, turns = cd.turns; uint32_t from = cd.start, to = cd.end; uint64_t pos = cd.pos;
+    sound_unlock();
+    st_do(&s, 4); st_do(&rep, 4); st_do(&turns, 4); st_do(&from, 4); st_do(&to, 4); st_do(&pos, 8);
+    if (st_loading() && s != CD_NONE) { cd_play(from, to, rep); sound_lock(); cd.turns = turns, cd.pos = pos, cd.state = s; sound_unlock(); }
+}
+#endif
 /* ---- the ROM's other calls ---- */
 #define FLASH 0x20000u
 static uint8_t flash[FLASH];

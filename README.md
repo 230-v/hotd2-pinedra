@@ -2,7 +2,7 @@
 
 The Dreamcast version of *The House of the Dead 2* (US release, 1.001) running on the MiSTer's own processor, with Pinedra's SPEC VR2 core drawing the graphics. Work in progress.
 
-**State, 2026-12-30:** all six chapters play through. About 59 pictures a second on average in every chapter and with two players, with the ARM at 1000 MHz (what the start script sets; back to its usual 800 afterwards); short dips where a chapter loads and in a few crowded scenes. Measured with simulated shooting; a person has played chapter 1, nobody yet the whole game, and it has not been tried with a real light gun.
+**State, 2026-12-30:** all six chapters play through. 56 to 59 pictures a second on average in each chapter and with two players, with the ARM at 1000 MHz (what the start script sets; back to its usual 800 afterwards); short dips where a chapter loads and in a few crowded scenes. Measured with simulated shooting; a person has played chapter 1, nobody yet the whole game, and it has not been tried with a real light gun.
 
 No game, BIOS or Pinedra files are included, and no ready-made program: it would hold the game's translated code.
 
@@ -24,7 +24,14 @@ You need a MiSTer with Pinedra and its SPEC VR2 core 0.3.0 or later.
 2. Put your disc image (the `.gdi` and all its tracks) into `games/hotd2/disc/`.
 3. Start **house-of-the-dead-2** from the MiSTer's Scripts menu. The memory card is kept in `games/hotd2/save/`.
 
-Aim with a light gun, a mouse or a pad's stick, for one or two players. The MiSTer's menu (OSD) has the settings: aiming, crosshairs, a page for gun calibration, a page **Cheats** (*Start at chapter*, *Invincible*, *One hit kills*; bosses keep their normal strength) and *Reset game*. All cheats are off to begin with.
+Aim with a light gun, a mouse or a pad's stick, for one or two players. The MiSTer's menu (OSD) has:
+
+- **Savestates**: four slots, on the SD card or only in memory (faster, gone when the MiSTer is switched off). Alt-F1 to F4 save, F1 to F4 restore; saving also works while paused.
+- **Input**: pad, light gun or mouse for each player, crosshairs, calibration, aiming speed.
+- **Cheats**, all off to begin with: *Blood Colour* (red), *Start at Chapter*, *Invincible*, *One Hit Kills* (*Some*: bosses keep their normal strength; *All*: bosses too).
+- **Pause** and **Reset**.
+
+Coming from an older build: the Cheats page has a new order, so look through your choices once.
 
 ## What is where
 

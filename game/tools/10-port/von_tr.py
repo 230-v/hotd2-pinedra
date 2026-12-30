@@ -159,7 +159,8 @@ r('    if (!miss || !(f = fopen(getenv("SH4_TR_MISSES"), "w"))) return;', '''#if
 open(p, 'w').write(s)
 shutil.copy('translator/rt/sh4_mem.c', out)
 # the 3D routines' loops written by hand (von_kernel.c): asked at the translated function's entry
-if not J or J.get('hand'): shutil.copy('translator/rt/' + (J or {}).get('kernel', 'von_kernel.c'), out)       # ("kernel": another program's own, day_kernel.c)
+if not J or J.get('hand'):
+    for k_ in (J or {}).get('kernel', 'von_kernel.c').split(): shutil.copy('translator/rt/' + k_, out)       # ("kernel": another program's own, day_kernel.c)
 import glob
 HAND = J.get('hand', {}) if J else {'0c' + a: a for a in ('024780', '024880', '024950', '025360', '025cf0', '023966', '0245c2', '0246c0', '039b30', '0360d0')}
 for at, a in HAND.items():

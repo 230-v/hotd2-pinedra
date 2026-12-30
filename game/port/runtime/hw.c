@@ -1290,3 +1290,34 @@ int __wrap_kmiQueryFinishDMA(int id)
     return r;
 }
 #endif
+#ifdef PORT_STATES                               /* save states (state.c) */
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+/* the pause (state.c): ~0: no tick from now on; else on again, every time that much later */
+void hw_clocks_on(uint64_t on)
+{
+    if (on == ~0ull) { tick_busy = 1; return; }
+    t0 += on; vb_in_next += on; vb_out_next += on; rtc_next += on; last_tick += on;
+    for (int i = 0; i < 3; i++) tmu[i].base_t += on;
+    for (int i = 0; i < ndue; i++) due[i].at += on;
+    tick_busy = 0;
+}
+void hw_state(void)
+{
+    const int busy = tick_busy;
+    tick_busy = 1;
+    uint32_t nrm = ist_nrm, ext = ist_ext, err = ist_err; int n = ndue; uint64_t vi = vb_in_next, vo = vb_out_next, rt = rtc_next, vs = port_vsyncs, was = now_ns();
+    const uint64_t here = was;
+    st_do(&was, 8); st_do(&t0, sizeof t0); st_do(&vs, 8); st_do(&vi, 8); st_do(&vo, 8); st_do(&rt, 8); st_do((void *)&last_tick, sizeof last_tick);
+    st_do(tmu, sizeof tmu); st_do(due, sizeof due); st_do(&n, 4); st_do(&nrm, 4); st_do(&ext, 4); st_do(&err, 4);
+    st_do(hw_sq_kept, sizeof hw_sq_kept); st_do(hw_sq_fresh, sizeof hw_sq_fresh);
+    if (st_loading()) {
+        const uint64_t on = here - was;              /* its clock to this one's */
+        t0 += on; vb_in_next = vi + on; vb_out_next = vo + on; rtc_next = rt + on; last_tick += on; port_vsyncs = (unsigned long)vs;
+        for (int i = 0; i < 3; i++) tmu[i].base_t += on;
+        for (int i = 0; i < n; i++) due[i].at += on;
+        ndue = n; ist_nrm = nrm; ist_ext = ext; ist_err = err;
+    }
+    tick_busy = busy;
+}
+#endif

@@ -78,6 +78,8 @@ static uint8_t card[0x20000];
 static char card_path[1200];
 static long log_;
 static struct { uint32_t on; int x, y, l, r, there; } pad[2];
+static int fed, gone[2];                         /* the controllers have been read once; reads for which nothing is plugged in (another device after it) */
+void dc_change(int port) { gone[port] = 45; }
 
 static uint32_t keys2(void)
 {
@@ -98,10 +100,13 @@ void dc_pad(int port, int there, uint32_t on, int x, int y, int l, int r)
        the save is made, or read, as ever. HOTD_CARD=1: the player presses it */
     if (!port) {
         extern const char *von_block_name(void);
-        static int by_hand = -1; static unsigned long since;
+        static int by_hand = -1, over; static unsigned long since;
         if (by_hand < 0) { const char *e = getenv("HOTD_CARD"); by_hand = e && atoi(e); }
         const char *b = von_block_name();
-        if (!by_hand && b[0] == 'p' && b[3] == '1') {
+        /* only the first time: the same module has the Options, and Start pressed itself there again and again: Controller Configuration and
+           Gun Calibration opened by themselves, for ever (2026-12-30) */
+        if ((since && !(b[0] == 'p' && b[3] == '1')) || getenv("STATE_LOAD")) over = 1;
+        if (!by_hand && !over && b[0] == 'p' && b[3] == '1') {
             if (!since) since = port_frames;
             const unsigned long at = port_frames - since;
             if (at >= 40 && at % 20 < 4) on |= 8;
@@ -159,6 +164,7 @@ void dc_pad(int port, int there, uint32_t on, int x, int y, int l, int r)
         extern int von_ai_dc(unsigned long frame, uint32_t *on, int *l, int *r), von_block_is_game(void);
         if (!port && von_block_is_game() && von_ai_dc(port_frames, &on, &l, &r)) x = y = 0;
     }
+    fed = 1; if (gone[port]) gone[port]--;
     __typeof__(pad[0]) p = { on, x, y, l > 255 ? 255 : l, r > 255 ? 255 : r, there };
     pad[port] = p;
     { static int k = -1, x = 320, y = 240;       /* (tests) */
@@ -228,6 +234,7 @@ static int answer(int port, const uint32_t *in, uint32_t *out)
     const unsigned cmd = in[0] & 0xFF, to = in[0] >> 8 & 0xFF, from = in[0] >> 16 & 0xFF, unit = to & 0x3F;
     int n = 0, say = 7;                          /* 7 done, 5 what it is, 8 data; 0xFE no such function, 0xFD no such command */
     uint32_t *o = out + 1;
+    if (!fed || gone[port]) { out[0] = 0xFFFFFFFFu; return 1; }      /* (asked before the first read the game took a gun for a pad, or not, by chance) */
     if (unit == 0x20 || unit == 0) {
         switch (cmd) {
         case 1: case 2: n = gun[port].there ? describe_gun(o) :

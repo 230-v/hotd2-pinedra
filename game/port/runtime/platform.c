@@ -183,6 +183,15 @@ static void read_controller(void)
     if (aims) for (int i = 0; i < 2; i++) {
         extern void dc_gun(int port, int there, int on, int x, int y);
         struct aim_out o = { 0, 0, 0, 1 };
+#ifdef PORT_DC
+        /* "Pad" in the OSD: the game sees a Dreamcast's controller, with its own aiming */
+        extern int aim_as_pad(int p); extern void dc_change(int port);
+        static int was[2] = { -1, -1 };
+        const int raw = aim_as_pad(i);
+        if (was[i] >= 0 && raw != was[i]) dc_change(i);
+        was[i] = raw;
+        if (raw) { int t = there[i], a = l[i], b = r[i]; uint32_t u = on[i]; aim_pad(i, &t, &u, x[i], y[i], &a, &b, &o); dc_gun(i, 0, 0, 0, 0); continue; }
+#endif
         aim_pad(i, &there[i], &on[i], x[i], y[i], &l[i], &r[i], &o);
         dc_gun(i, o.there, !o.off, o.x, o.y);
         x[i] = y[i] = 0;
@@ -662,6 +671,7 @@ static void prof_sig(int sig, siginfo_t *si, void *ctx)
         /* Pinedra (local, ct_speed13.py): the interrupted code's link register (inside the C library's system call
            stub: the function that made the call) */
         prof_buf[n].target = port_fault_target, prof_buf[n].lr = (uint32_t)((ucontext_t *)ctx)->uc_mcontext.arm_lr;
+        { extern volatile int pnd_ev_last; if (pnd_ev_last) prof_buf[n].lr = (uint32_t)pnd_ev_last; }      /* with PND_EVLOG: the last event; 256: past the last list, before the next picture */
     }
 }
 void port_prof_write(void)
@@ -695,8 +705,8 @@ static void prof_start(void)
         ev.sigev_notify = SIGEV_THREAD_ID, ev.sigev_signo = SIGPROF;
         ev._sigev_un._tid = (int)prof_tid;
         timer_t t;
-        struct itimerspec every = {{0, 1000000}, {0, 1000000}};
-        if (timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &t) == 0 && timer_settime(t, 0, &every, 0) == 0) return;
+        struct itimerspec every = {{0, 250000}, {0, 250000}};
+        if (timer_create(getenv("PND_PROF_WALL") ? CLOCK_MONOTONIC : CLOCK_THREAD_CPUTIME_ID, &ev, &t) == 0 && timer_settime(t, 0, &every, 0) == 0) return;
         fprintf(stderr, "prof: no timer for the game thread alone\n");
     }
     struct itimerval it = {{0, 1000}, {0, 1000}};

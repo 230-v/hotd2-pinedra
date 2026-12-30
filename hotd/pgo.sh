@@ -1,5 +1,5 @@
 #!/bin/sh
-# pgo.sh gen|record|merge: the MiSTer build by a profile recorded on the MiSTer . gen: the recording build, out/pgo/gen.mister; record: the demonstrations (demo), two players (two)
+# pgo.sh gen|record|merge: the MiSTer build by a profile recorded on the MiSTer. gen: the recording build, out/pgo/gen.mister; record: the demonstrations (demo), two players (two)
 # and one player in each chapter (c1 to c6) with it; merge: port/mister.profdata, which build_arm.sh goes by. A changed runtime or translation needs no new recording, only loses a little
 cd "$(dirname "$0")"; M=../game/tools/m; D=/media/fat/games/hotd2
 case $1 in

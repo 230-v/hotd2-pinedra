@@ -23,6 +23,14 @@ PY
 # MiSTer's main program makes its command pipe anew whenever it loads a core: a line written at that moment waits on the old
 # pipe for ever, so each has 3 seconds
 core() { timeout 3 sh -c "echo 'load_core $1' > /dev/MiSTer_cmd"; }
+# save states of other games still in memory (/tmp): with little of it left, those that are on the card as well go. One that is in memory alone stays
+low() { [ "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" -lt 307200 ]; }
+for s in /tmp/*_state[1-4].st; do
+    [ -f "$s" ] && low || break
+    case $s in /tmp/hotd_*) continue ;; esac
+    b=${s##*_}
+    for c in /media/fat/games/*/save*/$b; do [ -f "$c" ] && [ ! "$s" -nt "$c" ] && cmp -s "$s" "$c" && { rm -f "$s"; echo "run.sh: $s leaves the memory, it is on the card"; break; }; done
+done
 up=
 for try in 1 2 3; do
     devmem 0x31000010 32 0
@@ -39,12 +47,26 @@ mhz=${VON_MHZ:-$(sed -n 's/^cpu_mhz=\([0-9]*\).*/\1/p' /media/fat/pinedra/settin
 case $mhz in 800|1000|1200) ;; *) mhz=1000 ;; esac
 was=$(clock $mhz)
 echo "run.sh: core up; ARM $was -> $(clock 0) MHz"
-back() { [ -z "$was" ] || clock "$was" > /dev/null; was=; }
+# Linux keeps 50 ms of every second of a core for ordinary programs, in one piece: where the sound and the drawing's helper leave their core no pause, both stood
+# still that long and the picture with them (another game, 2026-12-30). The same share in small pieces while the game runs: 2.5 ms in every 50. Only with PND_FAIR=1: four races did not show that it helps
+F=/sys/kernel/debug/sched/fair_server
+share() {   # RUNTIME PERIOD, in ns, on both cores
+    for c in 0 1; do
+        if [ "$1" -lt "$(cat $F/cpu$c/runtime)" ]; then echo "$1" > $F/cpu$c/runtime; echo "$2" > $F/cpu$c/period
+        else echo "$2" > $F/cpu$c/period; echo "$1" > $F/cpu$c/runtime; fi
+    done 2> /dev/null
+}
+had=
+if [ "${PND_FAIR:-0}" != 0 ]; then
+    [ -d /sys/kernel/debug/sched ] || mount -t debugfs none /sys/kernel/debug 2> /dev/null
+    [ -f $F/cpu0/period ] && had="$(cat $F/cpu0/runtime) $(cat $F/cpu0/period)" && share 2500000 50000000
+fi
+back() { [ -z "$was" ] || clock "$was" > /dev/null; was=; [ -z "$had" ] || share $had; had=; }
 # should this script itself be killed outright, the clock goes back all the same once the game is gone
-if [ "$was" ]; then
-    me=$$ now=$was
+if [ "$was$had" ]; then
+    me=$$ now=$was then=$had
     ( trap '' HUP INT TERM; while kill -0 $me 2> /dev/null; do sleep 2; done
-      while pidof hotd2.mister > /dev/null; do sleep 2; done; clock "$now" > /dev/null ) > /dev/null 2>&1 < /dev/null &
+      while pidof hotd2.mister > /dev/null; do sleep 2; done; [ -z "$now" ] || clock "$now" > /dev/null; [ -z "$then" ] || share $then ) > /dev/null 2>&1 < /dev/null &
 fi
 trap 'kill $pid 2> /dev/null' TERM HUP INT
 # whole frames: half frames (fields), the default on an interlaced analog output, flicker while the game is below 60
@@ -63,14 +85,17 @@ if [ -z "$PND_OSD_MAP" ] && [ -f osd.txt ] && [ -f /media/fat/pinedra/pinedra_os
     echo "run.sh: OSD lines: ${PND_OSD_MAP:-none} $(cat /tmp/hotd2_osd_err)"
 fi
 # the disc's .gdi and its tracks in disc/ here; the memory card is save/vmu.bin
-mkdir -p save
+SAVE=${SAVE:-save}; mkdir -p "$SAVE"           # (another folder for tests: SAVE=DIR)
 while :; do
-    ./hotd2.mister --data disc --vmu save --headless "$@" > log.txt 2>&1 &
+    ./hotd2.mister --data disc --vmu "$SAVE" --headless "$@" > log.txt 2>&1 &
     pid=$!
     wait $pid; s=$?
     kill -0 $pid 2> /dev/null && { wait $pid; s=$?; }
-    [ "$s" = 9 ] || break              # 9: "Reset game" in the OSD (aim.c): once more
-    echo "run.sh: reset"
+    case $s in                         # "Reset game" and "Load state" in the OSD (aim.c, state.c): once more
+        9) unset STATE_LOAD; echo "run.sh: reset" ;;
+        10) export STATE_LOAD="$(cat /tmp/hotd_load)"; echo "run.sh: restore state: $STATE_LOAD" ;;
+        *) break ;;
+    esac
 done
 back
 echo "run.sh: the game ended with $s; ARM $(clock 0) MHz"

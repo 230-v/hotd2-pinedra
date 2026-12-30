@@ -1317,6 +1317,8 @@ int dev_input_pressed(pnd_dev *d, uint32_t *pos)
     if (d->emulate || d->version < 3)
         return 0;
     uint32_t n = reg32(d, PND_CTRL + 0x2000)[0];
+    if (*pos != UINT32_MAX && n < *pos && n <= 256)
+        *pos = 0;                       /* the core counts anew after its start, and says so only with its first event: that one was lost (Alt before F1: a restore for a save) */
     if (*pos == UINT32_MAX || n - *pos > 256)
         *pos = n;
     int pressed = 0;
@@ -1341,6 +1343,8 @@ int dev_input_keys(pnd_dev *d, uint32_t *pos, uint32_t *keys, int max)
     if (d->emulate || d->lost || d->version < 3)
         return 0;
     uint32_t n = reg32(d, PND_CTRL + 0x2000)[0];
+    if (*pos != UINT32_MAX && n < *pos && n <= 256)
+        *pos = 0;                       /* the core counts anew after its start, and says so only with its first event: that one was lost (Alt before F1: a restore for a save) */
     if (*pos == UINT32_MAX || n - *pos > 256)
         *pos = n;
     int k = 0;
@@ -1360,7 +1364,10 @@ int dev_input_events(pnd_dev *d, uint32_t *pos, uint32_t (*ev)[2], int max)
 {
     if (d->emulate || d->lost || d->version < 3) return 0;
     uint32_t n = reg32(d, PND_CTRL + 0x2000)[0];
-    if (*pos == UINT32_MAX || n - *pos > 256) *pos = n;
+    if (*pos != UINT32_MAX && n < *pos && n <= 256)
+        *pos = 0;                       /* the core counts anew after its start, and says so only with its first event: that one was lost (Alt before F1: a restore for a save) */
+    if (*pos == UINT32_MAX || n - *pos > 256)
+        *pos = n;
     int k = 0;
     for (; *pos != n && k < max; (*pos)++) {
         volatile uint32_t *e = reg32(d, PND_CTRL + 0x2800 + 8u * (*pos % 256));

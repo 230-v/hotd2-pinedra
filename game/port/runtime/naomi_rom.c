@@ -29,6 +29,7 @@
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdio.h>
+#include <time.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -220,10 +221,30 @@ static uint32_t pio_read(void)
 /* the G1 DMA: GDLEN bytes (in units of 32) from the board at the DMA offset to system RAM or to the sound RAM (a game's
    music: the arcade Crazy Taxi fills its stream buffers at the top of the sound RAM this way), at once; its end's
    interrupt a little later */
+/* NAOMI_DMA_LOG=FILE: every G1 DMA as six words (picture, ROM, destination, bytes, begun at so many us, us of copying), kept in memory and written every hundred pictures: a line each to the card's log slows the loading itself */
+static uint32_t (*dma_log)[6], dma_logged;
+static void dma_log_out(void)
+{
+    FILE *f = fopen(getenv("NAOMI_DMA_LOG"), "wb");
+    if (f) fwrite(dma_log, 24, dma_logged, f), fclose(f);
+}
+static uint32_t dma_us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)(t.tv_sec * 1000000ull + t.tv_nsec / 1000); }
+static void dma_note(uint32_t o, uint32_t dst, uint32_t len)
+{
+    extern unsigned long port_frames;
+    static int on = -1;
+    if (on < 0 && (on = getenv("NAOMI_DMA_LOG") != 0)) dma_log = calloc(65536, 24);
+    if (on && dma_log && dma_logged < 65536) {
+        if (dma_logged && dma_log[dma_logged - 1][0] / 100 != port_frames / 100) dma_log_out();     /* (the program ends by _exit) */
+        uint32_t *w = dma_log[dma_logged++];
+        w[0] = (uint32_t)port_frames, w[1] = o, w[2] = dst, w[3] = len, w[4] = dma_us();
+    }
+}
 static void g1_dma(void)
 {
     uint32_t dst = REG(0xA05F7404u) & 0x1FFFFFE0u, len = (REG(0xA05F7408u) + 31u) & ~31u;
     uint32_t o = board_offset(dma_off);
+    dma_note(o, dst, len);
     if (debug || n_dma < 4)
         fprintf(stderr, PORT_NAME ": G1 DMA %u: ROM %08X (offset %08X) -> %08X, %u bytes\n", (unsigned)n_dma, o, dma_off, dst, len);
     uint8_t *to = 0;
@@ -233,7 +254,9 @@ static void g1_dma(void)
         to = (uint8_t *)(uintptr_t)(0xA0800000u + (dst - 0x00800000u));
     if (to) {
         uint32_t have = o < rom_size ? rom_size - o : 0, n = len < have ? len : have;
+        { extern void von_over(uint32_t lo, uint32_t hi) __attribute__((weak)); if (von_over) von_over(dst, dst + len); }     /* a model the second core still reads (day_kernel.c) */
         memcpy(to, rom + o, n);
+        if (dma_log && dma_logged) dma_log[dma_logged - 1][5] = dma_us() - dma_log[dma_logged - 1][4];
         { extern void von_read(uint32_t at, uint32_t bytes, int dma); von_read(o, n, 1); }
         memset(to + n, 0, len - n);                    /* past the board's end */
     } else {
@@ -328,3 +351,10 @@ int naomi_mmio_write(uint32_t a, uint32_t v, int size)
     }
     return 1;
 }
+#ifdef PORT_STATES                               /* save states (state.c) */
+void st_do(void *p, uint32_t n);
+void naomi_rom_state(void)
+{
+    st_do(&pio_off, 4); st_do(&dma_off, 4); st_do(&dma_count, 4); st_do(board_ram, sizeof board_ram); st_do(&pio_inc, sizeof pio_inc); st_do(&seq_off, 4);
+}
+#endif

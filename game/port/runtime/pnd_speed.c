@@ -42,6 +42,12 @@
 #define _GNU_SOURCE
 #endif
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <unistd.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
@@ -280,7 +286,34 @@ static void work_icall(int callback)
 static struct ev { uint32_t frame, us; uint16_t what, arg; } *evs;
 static unsigned ev_n;
 static int ev_on = -1;
+volatile int pnd_ev_last;
 #define EV_MAX (1u << 21)
+/* PND_EVLOG=a pipe (mister.sh EV=1: its other end is on the PC): sent while the game runs, however long that is, out of a ring of 768 KB; the game never waits for it: what the pipe
+   is too slow for is left out and counted */
+#define EV_RING (1u << 16)
+static int ev_pipe, ev_stop; static unsigned ev_lost, ev_size = EV_MAX; static pthread_t ev_thread;
+static void *ev_send(void *arg)
+{
+    sigset_t all; sigfillset(&all); pthread_sigmask(SIG_BLOCK, &all, 0); (void)arg;
+    { struct sched_param q = { 0 }; cpu_set_t c; CPU_ZERO(&c); CPU_SET(0, &c); CPU_SET(1, &c); pthread_setschedparam(pthread_self(), SCHED_OTHER, &q); pthread_setaffinity_np(pthread_self(), sizeof c, &c); }
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 15);
+    const int fd = open(getenv("PND_EVLOG"), O_WRONLY); unsigned at = 0;
+    for (int last = 0; fd >= 0 && !last;) {
+        usleep(100000); last = __atomic_load_n(&ev_stop, __ATOMIC_ACQUIRE);
+        const unsigned end = __atomic_load_n(&ev_n, __ATOMIC_ACQUIRE); unsigned to = last ? end : end > 256 ? end - 256 : 0;      /* (the newest may be half written) */
+        if ((int)(to - at) <= 0) continue;
+        if (end - at > EV_RING - 8192) { ev_lost += end - 8192 - at; at = end - 8192; }
+        while (at != to) {
+            unsigned i = at & (EV_RING - 1), k = to - at; if (k > EV_RING - i) k = EV_RING - i; if (k > 2048) k = 2048;
+            const char *b = (const char *)(evs + i); size_t left = k * sizeof *evs;
+            while (left) { const ssize_t w = write(fd, b, left); if (w <= 0) { if (w < 0 && errno == EINTR) continue; close(fd); return 0; } b += w, left -= (size_t)w; }
+            at += k;
+            if (!last && __atomic_load_n(&ev_n, __ATOMIC_ACQUIRE) - at > EV_RING - 8192) break;
+        }
+    }
+    if (fd >= 0) close(fd);
+    return 0;
+}
 void pnd_ev(int what, int arg)
 {
     if (what == 14)
@@ -290,14 +323,21 @@ void pnd_ev(int what, int arg)
             return;
         ev_on = getenv("PND_EVLOG") != 0;
         if (ev_on)
-            evs = malloc(EV_MAX * sizeof *evs);
+        {
+            struct stat st; ev_pipe = !stat(getenv("PND_EVLOG"), &st) && S_ISFIFO(st.st_mode);
+            if (ev_pipe) ev_size = EV_RING;
+            evs = malloc(ev_size * sizeof *evs);
+            if (evs && ev_pipe && pthread_create(&ev_thread, 0, ev_send, 0)) ev_pipe = 0, ev_size = EV_RING;
+        }
         if (!evs) {
             ev_on = 0;
             return;
         }
     }
+    if (what < 10 || what == 14) pnd_ev_last = what | (what == 5 ? 256 : what == 1 ? 0 : pnd_ev_last & 256);        /* where in the picture PND_PROF's sample falls */
     unsigned n = __atomic_fetch_add(&ev_n, 1, __ATOMIC_RELAXED);
-    if (n < EV_MAX) {
+    if (ev_pipe) n &= EV_RING - 1;
+    if (n < ev_size) {
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
         evs[n].frame = (uint32_t)port_frames;
@@ -316,9 +356,15 @@ static void ev_write(void)
 {
     if (ev_on <= 0)
         return;
+    if (ev_pipe) {
+        __atomic_store_n(&ev_stop, 1, __ATOMIC_RELEASE);
+        for (int i = 0; i < 30 && pthread_tryjoin_np(ev_thread, 0); i++) usleep(100000);       /* (three seconds at most) */
+        fprintf(stderr, "events: %u sent to the pipe, %u left out\n", ev_n - ev_lost, ev_lost);
+        return;
+    }
     FILE *f = fopen(getenv("PND_EVLOG"), "wb");
     if (f) {
-        fwrite(evs, sizeof *evs, ev_n < EV_MAX ? ev_n : EV_MAX, f);
+        fwrite(evs, sizeof *evs, ev_n < ev_size ? ev_n : ev_size, f);
         fclose(f);
     }
 }

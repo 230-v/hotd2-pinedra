@@ -629,6 +629,7 @@ static void end_of_list(void)
     static const int bit[5] = {7, 8, 9, 10, 21};      /* SB_ISTNRM: opaque, opaque modifier, translucent, its modifier,
                                                          punch-through list done */
     { extern volatile int pnd_lists_open; pnd_lists_open = ta.list < 3; }     /* (hw.c's vb_wait: more of this picture's lists to come) */
+    { extern int pvr_list_ended_; pvr_list_ended_ = 1; }
     { extern void pnd_ev(int what, int arg); pnd_ev(3, ta.list); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
     if (ta.list >= 0 && ta.list < 5)
         hw_raise_later(bit[ta.list], 10);
@@ -1065,8 +1066,14 @@ void pvr_ta_write(const void *data, uint32_t bytes)
 /* TA_LIST_INIT: a new frame's lists, into the buffer TA_ISP_BASE names */
 void pnd_models_frame(void);            /* Pinedra (local, ct_models.py): the worker's strips in their places first */
 void pnd_models_wait(void);
+static int pvr_state_begun;                     /* a list init since the last STARTRENDER (state.c) */
+int pvr_list_ended_;                      /* an end of list since the last list init */
+unsigned long pvr_joined;
+extern unsigned long port_frames;
 void pvr_ta_list_init(void)
 {
+    pvr_list_ended_ = 0;
+    pvr_state_begun = 1;
     { extern void pnd_ev(int what, int arg); pnd_ev(2, 0); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
     pnd_models_frame();
     uint32_t key = REG(PVR + 0x124) & VRAM_MASK;   /* TA_ISP_BASE: where the TA puts this frame's polygons */
@@ -1239,6 +1246,7 @@ void pvr_start_render(void)
 #endif
 #endif
     { extern void pnd_ev(int what, int arg); pnd_ev(1, 0); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
+    pvr_state_begun = 0;
     pnd_models_wait();
     /* PARAM_BASE: the block the render reads. Kamui puts the TA's polygons (TA_ISP_BASE) in it at an offset (0x10B100
        above 0x400000): the render takes the buffer whose base is the nearest at or above it */
@@ -1325,3 +1333,13 @@ void port_pvr_init(void)
 {
     pvr_debug = getenv("PORT_DEBUG_PVR") != 0;
 }
+#ifdef PORT_STATES                               /* save states (state.c) */
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+int pvr_state_quiet(void) { return cur && !ta_frame_bytes && pvr_state_begun; }
+void pvr_state(void)
+{
+    st_do(&rtt_addr, sizeof rtt_addr);
+    if (st_loading()) pvr_ta_list_init();            /* the list that was begun and empty */
+}
+#endif

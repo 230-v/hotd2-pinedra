@@ -43,12 +43,19 @@ static void sub_base(int i)                      /* block i of sh4_tr_blocks is 
     __builtin_memcpy(both_fns, sh4_tr_blocks[i].fns, first_count * sizeof both_fns[0]);
     sh4_ov_map = both_map, sh4_ov_fns = both_fns;
 }
+static void sub_put(int i);
 void von_sub_find(void)
 {
     extern unsigned long port_frames;
     if (!first_n || von_sub_on) return;
     for (int i = 0; i < SH4_TR_SUBS; i++) {
-        if (!sh4_tr_subs[i].verify()) continue;
+        if (sh4_tr_subs[i].verify()) { sub_put(i); return; }
+    }
+}
+static void sub_put(int i)
+{
+    extern unsigned long port_frames;
+    {
         if (first_count + sh4_tr_subs[i].count > SH4_TR_IDX + 1) { fprintf(stderr, PORT_NAME ": too many functions for %s\n", sh4_tr_subs[i].name); return; }
         for (u32 k = first_n; k < SUB_N; k++) both_map[k] = SH4_TR_CKPT;
         const u32 at = (sh4_tr_subs[i].lo - SH4_OV_LO) >> 1;
@@ -96,6 +103,31 @@ void von_block_event(u32 at)
         }
     fprintf(stderr, PORT_NAME ": frame %lu: the code block loaded is none of the translated ones: interpreted\n", port_frames);
 }
+#ifdef PORT_STATES
+/* save states (state.c): which blocks lie there, by name (the game writes into its code's place, so it could not be told from RAM later) */
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+void von_blocks_state(void)
+{
+    char name[2][32] = { "", "" }; int l = loading;
+    if (sh4_ov_id) snprintf(name[0], 32, "%s", sh4_tr_blocks[sh4_ov_id - 1].name);
+#if defined(GAME_SUB_AT) && defined(SH4_TR_SUBS)
+    if (von_sub_on) snprintf(name[1], 32, "%s", sh4_tr_subs[von_sub_on - 1].name);
+#endif
+    st_do(name, sizeof name); st_do(&l, sizeof l);
+    if (!st_loading()) return;
+    loading = l; sh4_ov_n = 0; sh4_ov_id = 0; von_sub_on = 0;
+    for (unsigned i = 0; name[0][0] && i < sizeof sh4_tr_blocks / sizeof sh4_tr_blocks[0]; i++)
+        if (!__builtin_strcmp(sh4_tr_blocks[i].name, name[0])) {
+            sh4_ov_map = sh4_tr_blocks[i].map, sh4_ov_fns = sh4_tr_blocks[i].fns, sh4_ov_n = sh4_tr_blocks[i].n, sh4_ov_id = (int)i + 1;
+#if defined(GAME_SUB_AT) && defined(SH4_TR_SUBS)
+            sub_base((int)i);
+            for (int k = 0; name[1][0] && k < SH4_TR_SUBS; k++) if (!__builtin_strcmp(sh4_tr_subs[k].name, name[1])) sub_put(k);
+#endif
+        }
+    fprintf(stderr, "state: code blocks: %s %s\n", sh4_ov_name(sh4_ov_id), name[1]);
+}
+#endif
 #else
 void von_block_event(u32 at) { (void)at; }
 const char *von_block_name(void) { return ""; }

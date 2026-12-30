@@ -183,9 +183,7 @@ static void map_machine(void)
 #if PORT_ENTRY
 void naomi_load_state(void);            /* naomi_rom.c: the state the BIOS leaves at the game's entry, the ROMs */
 static void load_image(void) { naomi_load_state(); }
-#ifdef PORT_DC
-const char *port_vmu_dir;               /* --vmu DIR: the save folder (dc_disc.c) */
-#endif
+const char *port_vmu_dir;               /* --vmu DIR: the save folder (dc_disc.c; state.c) */
 #else
 static void load_image(void)
 {
@@ -1097,6 +1095,9 @@ static void game_main(void)
     port_hw_init();
     { extern void pnd_check_init(void); pnd_check_init(); }   /* PORT_CHECK (pnd_check.c) */
     { extern void pnd_nl_selftest(void); pnd_nl_selftest(); } /* PND_NL_TEST: a test, then the end (naomi_nl.c) */
+#ifdef PORT_STATES
+    { extern void state_init(void), sh4_state_go(void); extern int state_load(void); state_init(); if (state_load()) { sh4_state_go(); return; } }     /* save states (state.c) */
+#endif
     interp_call(PORT_ENTRY, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     fprintf(stderr, PORT_NAME ": the entry returned\n");
 #else
@@ -1165,12 +1166,8 @@ int main(int argc, char **argv)
             extern unsigned long port_press_frame;
             port_press_frame = strtoul(argv[++i], 0, 10);
         } else if (!strcmp(argv[i], "--vmu") && i + 1 < argc) {
-#if PORT_ENTRY && !defined(PORT_DC)
-            i++;                                  /* no memory card on this machine */
-#else
             extern const char *port_vmu_dir;
             port_vmu_dir = argv[++i];
-#endif
         } else if (!strcmp(argv[i], "--fast")) {
             extern int port_fast;
             port_fast = 1;

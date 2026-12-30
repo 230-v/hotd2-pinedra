@@ -22,3 +22,7 @@ int pnd_fast_math(void)
 }
 void pnd_fast_frame(void) { if (pnd_fast < 0) pnd_fast_math(); }
 void pnd_worker_nudge(void) {}
+#if defined(PORT_STATES) && !defined(PORT_DC)
+extern const char *port_data_dir;
+const char *port_save_dir(void) { return port_data_dir; }      /* the aiming settings and the save states, beside the EEPROM and the battery RAM */
+#endif

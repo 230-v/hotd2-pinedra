@@ -19,7 +19,12 @@
 #include "port.h"
 #include "aim.h"
 
-enum { AUTO, STICK, GUN, MOUSE };
+enum { AUTO, STICK, GUN, MOUSE, PAD };                /* PAD: the console's own controller, where the port has one (aim_as_pad) */
+#if defined(PORT_HOTD2) && defined(PORT_DC)
+#define HAS_PAD 1
+#else
+#define HAS_PAD 0
+#endif
 extern unsigned long port_frames, port_vsyncs;
 const char *port_save_dir(void);
 void pvr_ta_write32(const uint32_t *w);
@@ -42,8 +47,9 @@ static const float T[5][2] = { {320, 240}, {64, 48}, {576, 48}, {576, 432}, {64,
 
 void aim_used(int p) { P[p].used = port_vsyncs + 1; }
 int aim_playing(int p) __attribute__((weak));      /* the port's, where the game itself says that this player can shoot now */
+int aim_absent(int p) __attribute__((weak));        /* the port's: this player is not in the game: no crosshair */
 int aim_film(void) __attribute__((weak));          /* the port's: a film runs, nothing to aim at (the crosshair alone goes by it) */
-static int in_play(int p) { return aim_playing ? aim_playing(p) : P[p].used && port_vsyncs + 1 - P[p].used < 20; }
+static int in_play(int p) { return aim_playing ? aim_playing(p) : P[p].used && port_vsyncs + 1 - P[p].used < 60; }      /* (20 before: at 15 pictures a second the crosshairs came and went) */
 
 static uint32_t shape(void) { return pnd_vr2_option ? pnd_vr2_option() & 0x0003FF1Eu : 0; }       /* the mode, the position (pnd_vr2.c osd_follow) */
 static int narrow(void) { const int w = pnd_vr2_option ? (int)(pnd_vr2_option() >> 20 & 31) : 0; return w > 20 ? 0 : w; }
@@ -51,7 +57,7 @@ static int narrow(void) { const int w = pnd_vr2_option ? (int)(pnd_vr2_option() 
 static int word(const char *v, const char *const *w) { for (int i = 0; w[i]; i++) if (!strncmp(v, w[i], strlen(w[i]))) return i; return -1; }
 static void set(const char *k, const char *v)
 {
-    static const char *const D[] = { "auto", "stick", "gun", "mouse", 0 }, *const C[] = { "off", "on", 0 };
+    static const char *const D[] = { "auto", "stick", "gun", "mouse", "pad", 0 }, *const C[] = { "off", "on", 0 };
     const int p = k[strlen(k) - 1] == '2';
     if (!strncmp(k, "aim_speed", 9)) { const int s = atoi(v); if (s >= 1 && s <= 10) speed = s; }
     else if (!strcmp(k, "aim1") || !strcmp(k, "aim2")) { const int d = word(v, D); if (d >= 0) P[p].want = d; }
@@ -86,7 +92,7 @@ static void start(void)
 }
 static void save(void)
 {
-    static const char *const D[] = { "auto", "stick", "gun", "mouse" };
+    static const char *const D[] = { "auto", "stick", "gun", "mouse", "pad" };
     char b[1200], t[1210];
     path(b, sizeof b); snprintf(t, sizeof t, "%s.new", b);
     FILE *f = fopen(t, "w");
@@ -115,6 +121,13 @@ int aim_osd(const char *name)
     if (!pnd_vr2_osd || !osd_line(name, &bit, &bits) || bits < 1) return -1;
     return (int)(pnd_vr2_osd(0) >> bit & ((1u << bits) - 1));
 }
+/* the player has the console's own controller: chosen, or "auto" without a light gun (AIM_TEST's made-up stick needs the layer) */
+int aim_as_pad(int p)
+{
+    static int test = -1; if (test < 0) test = getenv("AIM_TEST") != 0;
+    if (!ready) start();
+    return HAS_PAD && (P[p].want == PAD || (P[p].want == AUTO && guns <= p && !test));
+}
 static void osd(void)
 {
     static const char *const N[] = { "crosshair1", "crosshair2", "aim1", "aim2", "aimspeed", "calibrate1", "calibrate2" };
@@ -128,10 +141,10 @@ static void osd(void)
         static const int S[4] = { 5, 3, 7, 10 };
         const int v = (int)(o >> bit[i] & ((1u << bits[i]) - 1));
         if (i < 2) P[i].cross = v == 1 ? 1 : v == 2 ? 0 : -1;
-        else if (i < 4) P[i - 2].want = v & 3;
+        else if (i < 4) P[i - 2].want = HAS_PAD && (v & 3) == STICK ? PAD : v & 3;
         else speed = S[v & 3];
     }
-    for (int i = 5; i < 7; i++) if (have >> i & 1 && (now ^ was) >> bit[i] & 1 && calib < 0) calib = i - 5, step_ = -1;
+    for (int i = 5; i < 7; i++) if (have >> i & 1 && (now ^ was) >> bit[i] & 1 && calib < 0 && !aim_as_pad(i - 5)) calib = i - 5, step_ = -1;
     was = now;
 }
 
@@ -336,9 +349,42 @@ static void reset_line(void)
     if ((have && (now ^ was) >> bit & 1) || (at && port_frames == at)) { fprintf(stderr, "reset: chosen in the OSD at picture %lu\n", port_frames); fflush(0); _exit(9); }
     was = now;
 }
+#ifdef PORT_STATES
+/* the OSD's lines "savestate" and "loadstate" (state.c). STATE_LINES=N:M: saved at picture N, loaded at M, for tests */
+void state_line(int load), state_slot(int load, int slot); const char *state_say(void);
+static void state_lines(void)
+{
+    static int bit[2], bits[2], have = -1; static uint64_t was; static unsigned long at[2];
+    if (have < 0) {
+        const char *e = getenv("STATE_LINES"); have = 0;
+        if (e) sscanf(e, "%lu:%lu", &at[0], &at[1]);
+        if (pnd_vr2_osd) { have = (osd_line("savestate", &bit[0], &bits[0]) ? 1 : 0) | (osd_line("loadstate", &bit[1], &bits[1]) ? 2 : 0); was = pnd_vr2_osd(1); }
+    }
+    const uint64_t now = have ? pnd_vr2_osd(1) : 0;
+    for (int i = 0; i < 2; i++) if ((have >> i & 1 && (now ^ was) >> bit[i] & 1) || (at[i] && port_frames >= at[i])) at[i] = 0, state_line(i);
+    was = now;
+    /* the keyboard, as in MiSTer's other cores: F1 to F4 restore the slots 1 to 4, with Alt they save (the codes of a PS/2 keyboard's set 2) */
+    extern int pnd_vr2_keys(uint32_t *pos, uint32_t *keys, int max) __attribute__((weak));
+    static uint32_t pos; static int alt, first = 1; uint32_t k[32]; int n;
+    while (pnd_vr2_keys && (n = pnd_vr2_keys(&pos, k, 32)) > 0) {
+        for (int i = 0; i < n; i++) {
+            const int code = k[i] & 0x1FF, down = k[i] >> 9 & 1;
+            if ((code & 0xFF) == 0x11) alt = down;
+            else if (down && !first) { const int slot = code == 0x05 ? 0 : code == 0x06 ? 1 : code == 0x04 ? 2 : code == 0x0C ? 3 : -1; if (slot >= 0) state_slot(!alt, slot); }
+        }
+        if (n < 32) break;
+    }
+    first = 0;                                   /* (what was pressed before the program started does not count) */
+}
+void aim_paused(void) { reset_line(); state_lines(); }      /* (state.c) while the game is paused */
+#endif
 void aim_draw(void)
 {
     reset_line();
+#ifdef PORT_STATES
+    { extern void state_pause_look(void); state_pause_look(); }
+    state_lines();
+#endif
     static const uint32_t C[2] = { 0xFFFF3030u, 0xFF40A0FFu };
     int drew = 0;
     if (calib >= 0 && step_ >= 0) {
@@ -353,9 +399,12 @@ void aim_draw(void)
         else for (int i = 0; i < shots && i < 8; i++) cross(hit[i][0], hit[i][1], 8);
     } else for (int p = 0; p < 2; p++) {
         const struct player *q = &P[p];
-        if (!ready || !in_play(p) || (aim_film && aim_film()) || q->off || !(q->cross < 0 ? q->now != GUN : q->cross)) continue;
+        if (!ready || aim_as_pad(p) || !in_play(p) || (aim_absent && aim_absent(p)) || (aim_film && aim_film()) || q->off || !(q->cross < 0 ? q->now != GUN : q->cross)) continue;
         drew = 1;
         colour(0xA0000000u), cross(q->x + 1, q->y + 1, 12), colour(C[p]), cross(q->x, q->y, 12);
     }
+#ifdef PORT_STATES
+    { const char *t = calib < 0 ? state_say() : 0; if (t) drew = 1, colour(0xFFFFFFFFu), letters(440, t); }
+#endif
     if (drew) { static const uint32_t end[8]; pvr_ta_write32(end); }
 }

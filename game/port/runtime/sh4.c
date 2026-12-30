@@ -1,3 +1,6 @@
+#if (defined(PORT_HOTD2) || defined(PORT_DCVO) || defined(PORT_VOARC)) && !defined(PORT_STATES)
+#define PORT_STATES 1                            /* (as port.h: this file does not include it) */
+#endif
 #include "interp.h"
 #include "game.h"
 #include "play_math.h"                           /* sa_numeric: the SH-4's approximating float instructions, its bits */
@@ -712,7 +715,7 @@ int interp_safe_point_due(void)
         }
     }
     if (port_host_depth != 1) return 0;          /* host code the runtime must not interrupt is waiting on this call */
-#ifdef PORT_DC
+#if defined(PORT_DC)
     { extern void hw_due_now(void); hw_due_now(); }
 #endif
     { extern int hw_irq_ready(void); if (!hw_irq_ready()) return 0; }  /* (nothing to deliver: no state to save) */
@@ -733,7 +736,18 @@ void interp_safe_point_deliver(void)
     }
 #endif
     interp_save(); port_host_depth--; hw_deliver(); port_host_depth++; interp_restore(); }
-static void interp_safe_point(void) { if (interp_safe_point_due()) interp_safe_point_deliver(); }
+#ifdef PORT_STATES
+extern int state_wanted; void state_point(void);
+#ifdef PORT_DC                                   /* the game's own exception code runs here as any other: not in it, nor where it holds interrupts back (the program itself runs with the second register bank on) */
+#define STATE_FREE (!(port_sr & 0x100000F0))
+#else
+#define STATE_FREE 1
+#endif
+#define STATE_POINT() do { if (__builtin_expect(state_wanted, 0) && depth == 1 && !nsaved && STATE_FREE) state_point(); } while (0)
+#else
+#define STATE_POINT() ((void)0)
+#endif
+static void interp_safe_point(void) {    STATE_POINT(); if (interp_safe_point_due()) interp_safe_point_deliver(); }
 void interp_save(void)
 {
     if (nsaved >= SAVED_MAX) stop("interrupts nested too deep", c.pc, 0);
@@ -883,4 +897,18 @@ int interp_call_n(u32 addr, int nreg, const int *w, int n, const float *f)
     { static unsigned int wa; static int nw2, init; static unsigned long calls, errs; if (wa && addr == wa) { calls++; if (ret) errs++; if (calls % 200 == 0) printf("[fn] %lu calls, %lu returned non-zero\n", calls, errs); } if (!init) { init = 1; wa = getenv("CT_FNWATCH") ? (unsigned int)strtoul(getenv("CT_FNWATCH"), 0, 16) : 0; } if (wa && addr == wa && (!getenv("CT_FNWATCH_ERR") || ret != 0) && nw2++ < 30) printf("[fn] %08X (%d, %d, %d, %d) = %d (0x%X)\n", addr, a0, a1, a2, a3, (int)ret, ret); }
     c.pr = save_pr; c.r[15] = save_r15;
     return (int)ret;
+}
+void st_do(void *p, u32 n);                      /* save states (state.c) */
+void sh4_state(void)
+{
+    u32 s = (u32)port_sr;
+    st_do(&c, sizeof c); st_do(sh4_rbank, sizeof sh4_rbank); st_do(&s, 4);
+    port_sr = (int)s;
+}
+/* the program goes on where a loaded state says (the translated build only: sh4_run is sh4_tr.c's) */
+void sh4_run(void) __attribute__((weak));
+void sh4_state_go(void)
+{
+    depth++;                                     /* (port_host_depth: state_load has raised it) */
+    sh4_run();
 }
