@@ -2,7 +2,7 @@
 
 The Dreamcast version of *The House of the Dead 2* (US release, 1.001) running on the MiSTer's own processor, with Pinedra's SPEC VR2 core drawing the graphics. Work in progress.
 
-**State, 2026-12-30:** all six chapters play through. About 59 pictures a second on average in every chapter and with two players, at 800 MHz; short dips where a chapter loads and in a few crowded scenes. Measured with simulated shooting; a person has played chapter 1, nobody yet the whole game, and it has not been tried with a real light gun.
+**State, 2026-12-30:** all six chapters play through. About 59 pictures a second on average in every chapter and with two players, with the ARM at 1000 MHz (what the start script sets; back to its usual 800 afterwards); short dips where a chapter loads and in a few crowded scenes. Measured with simulated shooting; a person has played chapter 1, nobody yet the whole game, and it has not been tried with a real light gun.
 
 No game, BIOS or Pinedra files are included, and no ready-made program: it would hold the game's translated code.
 
