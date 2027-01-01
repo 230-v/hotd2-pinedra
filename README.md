@@ -2,8 +2,8 @@
 
 *The House of the Dead 2* running on the MiSTer's own processor, with Pinedra's SPEC VR2 core drawing the graphics. Two versions in one download:
 
-- **Dreamcast** (US release, 1.001): the one to play. Near 60 pictures a second, with short dips where a chapter loads.
-- **Arcade** (NAOMI, MAME's `hotd2`): an **early version**. It is playable, but slower in crowded places and less tested. Its known faults are listed in [PLAY.md](PLAY.md#the-arcade-version-what-is-not-right-yet).
+- **Dreamcast** (US release, 1.001): near 60 pictures a second, with short dips where a chapter loads.
+- **Arcade** (NAOMI, MAME's `hotd2`): 60 pictures a second nearly everywhere, with two short dips in chapters 1 and 2. What to know about it is in [PLAY.md](PLAY.md#the-arcade-version-what-to-know).
 
 **Not tested:** a CRT and a real light gun. Both may work; reports are welcome.
 

@@ -21,9 +21,9 @@ aimspeed   = Aiming Speed: Normal, Slower, Faster, Fastest
 [Cheats]
 -
 blood      = Blood Colour: Original, Red
+chapter    = Start at Chapter: 1, 2, 3, 4, 5, 6
 invincible = Invincible: Off, On
 onehit     = One Hit Kills: Off, Some, All
-chapter    = Start at Chapter: 1, 2, 3, 4, 5, 6
 [Debug]
 -
 fps        = FPS Counter: Off, On

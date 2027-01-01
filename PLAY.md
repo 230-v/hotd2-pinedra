@@ -1,6 +1,6 @@
 # Playing The House of the Dead 2 on the MiSTer
 
-The Dreamcast game (US release) and, as an early version, the arcade game. No game files are included.
+The Dreamcast game (US release) and the arcade game. No game files are included.
 This page is about the Dreamcast version; what is different in the arcade version stands at the end.
 
 **You need**
@@ -52,20 +52,15 @@ Both are on the SD card, or in that same folder on a USB drive or network share 
 
 # The arcade version
 
-**An early version: playable, but not finished.** For a good game take the Dreamcast version.
-
 **You need** MAME's `hotd2.zip` (The House of the Dead 2, USA) and `hod2bios.zip`, your own files, in `games/mame` on the SD card, a USB drive or the network share. About 220 MB free on the SD card.
 
 Start **house-of-the-dead-2-arcade** from the Scripts menu. At the first start it prepares its data from the two files, with a bar on the screen: about a minute. It asks for nothing after that.
 
 **Controls** as above, and **Y** puts in a coin: two credits a game, then Start.
 
-**The menu** is the same but for the memory card, which the arcade machine has not, and *Unlock Everything*. *System* has the region (USA, Japan, Export, Australia, Korea; another choice starts the game again) and the processor's clock. Save states are in `savestates/Arcade`.
+**The menu** is the same but for the memory card, which the arcade machine has not, and *Unlock Everything*. It also has the region (USA, Japan, Export, Australia, Korea; another choice starts the game again). Save states are in `savestates/Arcade`.
 
-## The arcade version: what is not right yet
+## The arcade version: what to know
 
-- **Speed.** It falls below 60 pictures a second in crowded places: about 47 in chapter 3's street and in chapter 6's first hall, and between 30 and 60 for a moment at chapter 1's window. The game itself slows down with it.
-- **Scenery.** Pieces of wall could vanish for a moment in the Dreamcast version. That is mended there; the arcade version shares the same drawing code and has not been checked for it.
-- **Less tested.** All six chapters have been run to the ending, but by test programs and not in one go on a MiSTer. Crashes are possible.
-- **Two players** with two real controllers, a **light gun** and a **CRT**: not tested.
-- **The menu** is not yet laid out like the Dreamcast version's.
+- **Speed.** Two places fall below 60 pictures a second for some seconds: the library in chapter 1 (about 40 to 45) and the room behind the bars in chapter 2 (about 50, for a moment under 40). The game itself slows down with them.
+- **A CRT and a real light gun**: not tested.

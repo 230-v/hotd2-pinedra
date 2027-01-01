@@ -96,6 +96,14 @@ static void nap(void) { struct timespec t = { 0, 100000 }; nanosleep(&t, 0); }
    cover the 16 lines above and below (at its end here, not at the render: the game can begin the next frame's lists before that). The
    clip goes a tile row further. A clip of all 15 rows (a screen of 480 lines) turns it off. VON_CENTRE=0: off. */
 #define DOWN 16.0f
+/* (2027-01-01) Both looks at every word, this and von_clip.h's windows, are another game's need (and another game's two players'). The House of the Dead 2 draws 480 lines and has one view for both
+   players: there they only cost time, 10 pictures a second in the arcade version's full scenes. VON_CENTRE=1, VON_CLIP=1: on all the same */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
+#define LOOKS 0
+#else
+#define LOOKS 1
+#endif
+static unsigned long n_down;                     /* frames' clips that asked for it */
 static int centre = -1, half, wide, solid, down;   /* down: the frame is one of 448 lines */
 static inline void lower(uint32_t *w, int i) { float f; memcpy(&f, w + i, 4); f += DOWN; memcpy(w + i, &f, 4); }
 static int open_list, fresh = 1;
@@ -122,7 +130,7 @@ static uint32_t lower_all(uint32_t *w, uint32_t n)       /* how many are done: u
             wide = !solid && colour == 1 && (p & 8);                    /* (float colours with a texture: 64 bytes a vertex) */
             half = !solid && colour == 2 && (p & 12) == 12;             /* (a face colour and an offset one: 64 bytes) */
         } else if (t == 1 && w[4] == 0 && w[5] == 0 && w[6] == 19 && (w[7] == 13 || w[7] == 14)) {
-            down = w[7] == 13;
+            down = w[7] == 13, n_down += (unsigned long)down;
             w[7] = 14;
         }
     }
@@ -166,7 +174,7 @@ static void clip_put(const uint32_t *w, uint32_t n)
 static void emit(const uint32_t *w, uint32_t n)         /* by way of the split screen's windows (von_clip.h); VON_CLIP=0: not cut */
 {
     static int cut = -1;
-    if (cut < 0) { const char *e = getenv("VON_CLIP"); cut = !von_check && !(e && atoi(e) == 0); }
+    if (cut < 0) { const char *e = getenv("VON_CLIP"); cut = !von_check && (e ? atoi(e) != 0 : LOOKS); }
     if (cut) clip_words(w, n, down ? DOWN : 0.0f); else clip_put(w, n);
 }
 
@@ -297,7 +305,7 @@ int von_put(const void *data, uint32_t bytes)
 #else
         memcpy(s->raw[s->raw_n], p, 32 * k);
 #endif
-        if (centre < 0) { const char *e = getenv("VON_CENTRE"); centre = !von_check && !(e && atoi(e) == 0); }
+        if (centre < 0) { const char *e = getenv("VON_CENTRE"); centre = !von_check && (e ? atoi(e) != 0 : LOOKS); }
         von_mips_params((uint32_t *)s->raw[s->raw_n], k);
         s->raw_n += k, p += 32 * k, bytes -= 32 * k;
         if (s->raw_n == RAW_N) publish();
@@ -368,6 +376,6 @@ void pnd_models_report(void)
     if (on <= 0) return;
     fprintf(stderr, "von_worker: %lu parts; the worker busy %.2f s, asleep %.2f s (%lu rests while the game worked); the game thread waited for it %lu times, %.2f s, the queue full %lu times\n",
             n_jobs, us_busy / 1e9, us_rest / 1e6, n_rest, n_waits, us_wait / 1e6, n_full);
-    fprintf(stderr, "von_clip: the split screen's windows: %lu triangles cut, %lu left out\n", von_clip_cut, von_clip_out);
+    fprintf(stderr, "von_clip: the split screen's windows: %lu triangles cut, %lu left out; %lu clips of 448 lines\n", von_clip_cut, von_clip_out, n_down);
     if (von_check) fprintf(stderr, "von_worker check: %lu frames compared (%llu words, %llu of them the worker's vertices), %lu differ\n", n_frames, (unsigned long long)n_words, (unsigned long long)n_vert * 8, n_diff);
 }

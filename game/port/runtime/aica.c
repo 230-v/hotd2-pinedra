@@ -493,6 +493,8 @@ struct channel {
     uint32_t g_key;
 };
 static struct channel ch[64];
+static int tr_check;
+static int tr_plain;                             /* render_block: the plain way (a check) */
 
 #define CREG(c, i) reg16((c) * 0x80 + (i) * 4)
 
@@ -742,6 +744,75 @@ advance:
     }
 }
 
+/* (2027-01-01) the common case of a block by itself, in two steps: the voice's own samples, then the gains four at a time. The samples and the state are render_block's own, to the bit
+   (PND_AICA_CHECK=2; PND_AICA_STEADY=0: without). 0: a loop's or the sample's end, or a turn of the envelope, lies in the block: the plain way. `e` is the envelope's step; `slow` as below */
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#define AHEAD 160
+/* `n` samples of the coded form from `mem` (the byte of the sample before the first is mem[0]; `odd`: the first lies in its upper half), fetch_sample's results: by itself, so that all it
+   needs stays in registers, and two for each byte */
+static __attribute__((noinline, hot)) void decode(const uint8_t *mem, int odd, int16_t *o, int n, int32_t *acc_, int32_t *size_)
+{
+    static const int16_t by[16] = { 1, 3, 5, 7, 9, 11, 13, 15, -1, -3, -5, -7, -9, -11, -13, -15 };
+    int32_t acc = *acc_, size = *size_; const int *const scale = adpcm_scale; int16_t *const end = o + n;
+#define STEP(b) do { int32_t t = size * by[b]; t += (int32_t)((uint32_t)(t >> 31) >> 29); acc += t >> 3; __asm__("ssat %0, #16, %1" : "=r"(acc) : "r"(acc)); \
+        size = size * scale[b] >> 8; if (size < 127) size = 127; if (size > 24576) size = 24576; *o++ = (int16_t)acc; } while (0)
+    if (odd && o < end) { const int b = *mem++ >> 4; STEP(b); }
+    while (o + 1 < end) { const int v = *mem++, b = v & 15, c = v >> 4; STEP(b); STEP(c); }
+    if (o < end) { const int b = *mem & 15; STEP(b); }
+#undef STEP
+    *acc_ = acc, *size_ = size;
+}
+static int quick_block(struct channel *k, int n, int32_t *out, uint32_t step, uint32_t lsa, uint32_t lea, float e, int still, int slow, float base, int dipan, int heard, int line)
+{
+    const uint32_t ahead = (k->frac + (uint32_t)n * step) >> 16, cur = k->cur, sa = k->sa;
+    if (step > 0x20000 || ahead > AHEAD || cur + ahead >= lea || (k->fmt == 2 && cur < lsa && cur + ahead >= lsa)) return 0;
+    int16_t own[AHEAD + 2], v[64 + 8]; float env = k->env;
+    own[0] = k->prev, own[1] = k->sample;
+    if (k->fmt == 0) for (uint32_t i = 1; i <= ahead; i++) own[1 + i] = *(const int16_t *)(RAM + ((sa + (cur + i) * 2) & RAM_MASK & ~1u));
+    else if (k->fmt == 1) for (uint32_t i = 1; i <= ahead; i++) own[1 + i] = (int16_t)((int8_t)RAM[(sa + cur + i) & RAM_MASK] << 8);
+    else if (ahead) {
+        const uint32_t first = cur + 1, at = (sa + first / 2) & RAM_MASK;
+        if (at + ahead / 2 + 2 > RAM_MASK) return 0;
+        decode(RAM + at, first & 1, own + 2, (int)ahead, &k->adpcm_acc, &k->adpcm_step);
+    }
+    uint32_t frac = k->frac; const int16_t *q = own + 1;
+    if (line) for (int i = 0; i < n; i++) { v[i] = (int16_t)between(q[-1], q[0], frac); frac += step, q += frac >> 16, frac &= 0xFFFF; }
+    else for (int i = 0; i < n; i++) { v[i] = *q; frac += step, q += frac >> 16, frac &= 0xFFFF; }
+    k->cur = cur + ahead, k->frac = frac, k->sample = q[0], k->prev = q[-1];
+    if (still || slow) {
+        if (slow) k->env = env + e * (float)n;
+        if (!heard) return 1;
+        const float32x4_t gl = vdupq_n_f32(k->g_l), gr = vdupq_n_f32(k->g_r);
+        int i = 0;
+        for (; i + 4 <= n; i += 4, out += 8) {
+            const float32x4_t f = vcvtq_f32_s32(vmovl_s16(vld1_s16(v + i))); int32x4x2_t o = vld2q_s32(out);
+            o.val[0] = vaddq_s32(o.val[0], vcvtq_s32_f32(vmulq_f32(f, gl))), o.val[1] = vaddq_s32(o.val[1], vcvtq_s32_f32(vmulq_f32(f, gr)));
+            vst2q_s32(out, o);
+        }
+        for (; i < n; i++, out += 2) out[0] += (int32_t)(v[i] * k->g_l), out[1] += (int32_t)(v[i] * k->g_r);
+        return 1;
+    }
+    /* the envelope moves: a pair of gains for each sample, from the same table (att_gain) */
+    float at[64 + 4]; for (int i = 0; i < n; i++) at[i] = env += e;
+    k->env = env, k->g_key = 0;
+    if (!heard) return 1;
+    const float side = pan_att_db[dipan & 15], tl = base, sl = dipan & 16 ? 0 : side, sr = dipan & 16 ? side : 0;
+    if (att_table[0] == 0.0f) att_gain(0);
+    for (int i = 0; i < n; i += 4, out += 8) {
+        int32_t a[4], b[4]; float l[4], r[4]; const int32x4_t last = vdupq_n_s32(128 * 32 - 1);
+        const float32x4_t db = vaddq_f32(vmulq_f32(vld1q_f32(at + i), vdupq_n_f32(96.0f / 1024.0f)), vdupq_n_f32(tl)), t = vdupq_n_f32(32.0f), h = vdupq_n_f32(0.5f);
+        vst1q_s32(a, vminq_s32(vcvtq_s32_f32(vaddq_f32(vmulq_f32(vaddq_f32(db, vdupq_n_f32(sl)), t), h)), last));
+        vst1q_s32(b, vminq_s32(vcvtq_s32_f32(vaddq_f32(vmulq_f32(vaddq_f32(db, vdupq_n_f32(sr)), t), h)), last));
+        for (int m = 0; m < 4; m++) l[m] = att_table[a[m]], r[m] = att_table[b[m]];
+        const float32x4_t f = vcvtq_f32_s32(vmovl_s16(vld1_s16(v + i))); int32x4x2_t o = vld2q_s32(out);
+        o.val[0] = vaddq_s32(o.val[0], vcvtq_s32_f32(vmulq_f32(f, vld1q_f32(l)))), o.val[1] = vaddq_s32(o.val[1], vcvtq_s32_f32(vmulq_f32(f, vld1q_f32(r))));
+        vst2q_s32(out, o);
+    }
+    return 1;
+}
+#endif
+static unsigned long v_quick, v_plain;
 /* (2026-12-27) `n` samples of a channel at once, added to out: render_channel's results, its registers read once */
 static void render_block(int c, int n, int32_t *out)
 {
@@ -769,7 +840,20 @@ static void render_block(int c, int n, int32_t *out)
     if (fade_on < 0) { const char *e = getenv("PND_AICA_FADE"); fade_on = !(e && e[0] == '0'); }
     const float slope = (state == 3 ? e3 : state == 2 ? e2 : e1) * (float)n;
     const int slow = fade_on && state && slope > 0 && slope < 0.33f && env + slope < (state == 1 ? dl : 1023.0f);
-    if (slow || (state == 2 && (e2 == 0 || env == 1023)) || (state == 1 && e1 == 0 && env < dl)) {
+    const int still = (state == 2 && (e2 == 0 || env == 1023)) || (state == 1 && e1 == 0 && env < dl);
+#ifdef __ARM_NEON
+    static int fast = -1; if (fast < 0) { const char *e = getenv("PND_AICA_STEADY"); fast = !(e && e[0] == '0'); }
+    if (fast && !tr_plain && (n & 3) == 0 && state && (still || env + slope * 1.01f < (state == 1 ? dl : 1023.0f))) {
+        /* (one sum: TL and DISDL are whole numbers of eighths, so its order does not matter but for the envelope's part, which is added to TL's first) */
+        if ((still || slow) && disdl && (k->g_key != key || k->g_env != env)) {
+            const float db = env * (96.0f / 1024.0f) + tl * 0.375f + (15 - disdl) * 3.0f, side = pan_att_db[dipan & 15];
+            k->g_l = att_gain(db + (dipan & 16 ? 0 : side)), k->g_r = att_gain(db + (dipan & 16 ? side : 0)), k->g_key = key, k->g_env = env;
+        }
+        if (quick_block(k, n, out, step, lsa, lea, state == 3 ? e3 : state == 2 ? e2 : e1, still, slow, tl * 0.375f + (15 - disdl) * 3.0f, dipan, disdl, line)) { v_quick++; return; }
+    }
+    v_plain++;
+#endif
+    if (slow || still) {
         if (disdl && (k->g_key != key || k->g_env != env)) {
             const float db = env * (96.0f / 1024.0f) + tl * 0.375f + (15 - disdl) * 3.0f, side = pan_att_db[dipan & 15];
             k->g_l = att_gain(db + (dipan & 16 ? 0 : side));
@@ -846,7 +930,8 @@ static void block_compare(int c, int n, const int32_t *out)
     struct channel was = ch[c];
     int32_t a[2 * 64], b[2 * 64];
     memcpy(a, out, 8 * (size_t)n); memcpy(b, out, 8 * (size_t)n);
-    for (int i = 0; i < n; i++) render_channel(c, &a[2 * i], &a[2 * i + 1]);
+    if (tr_check == 2) tr_plain = 1, render_block(c, n, a), tr_plain = 0;     /* (PND_AICA_CHECK=2: the steady voices' loop against the plain one) */
+    else for (int i = 0; i < n; i++) render_channel(c, &a[2 * i], &a[2 * i + 1]);
     struct channel one = ch[c];
     ch[c] = was;
     render_block(c, n, b);
@@ -854,8 +939,9 @@ static void block_compare(int c, int n, const int32_t *out)
     for (int i = 0; i < 2 * n; i++) { const int d = abs(a[i] - b[i]); if (d > worst) worst = d; sq += (double)d * d; all += (double)(a[i] - out[i]) * (a[i] - out[i]); }
     if ((runs & 0x3FFFF) == 0x3FFFF) fprintf(stderr, "aica check: largest difference of a voice's sample %d of 32768; difference/sound %.2e (power)\n", worst, all > 0 ? sq / all : 0);
     runs++;
+    if (tr_check == 2) one.g_key = ch[c].g_key, one.g_env = ch[c].g_env, one.g_l = ch[c].g_l, one.g_r = ch[c].g_r;
     if ((memcmp(&one, &ch[c], sizeof one) || memcmp(a, b, 8 * (size_t)n)) && ++bad < 20) fprintf(stderr, "aica check: channel %d (format %d, state %d) differs\n", c, was.fmt, was.env_state);
-    if ((runs & 0x3FFFF) == 0) fprintf(stderr, "aica check: %lu channel blocks compared, %lu differ\n", runs, bad);
+    if ((runs & 0xFFFF) == 0) fprintf(stderr, "aica check: %lu channel blocks compared, %lu differ; quick %lu, plain %lu (the check's own among them)\n", runs, bad, v_quick, v_plain);
     ch[c] = was;
 }
 
@@ -980,7 +1066,6 @@ static void tick_timers(void)
    through step_arm took most of a core. tr_run (aica_tr_von.h, made by tools/10-port/aica_tr.py) is the same program as C.
    It leaves after a write to the AICA's registers (an interrupt may follow) and wherever it has no block, and step_arm goes
    on. PND_AICA_TR=0: never; PND_AICA_CHECK=1: every 64th run of it is done again by step_arm and compared */
-static int tr_check;
 static struct { uint32_t a, was, now; } tr_log[4096];
 static int tr_logged, tr_reg_touched;
 static inline int tr_note(uint32_t a)
@@ -1312,7 +1397,7 @@ void aica_render_von(int32_t *out, int frames)
         const char *e = getenv("PND_AICA_BATCH");
         batch = e ? atoi(e) : 16;
         batch = batch < 1 ? 1 : batch > 64 ? 64 : batch;
-        tr_check = getenv("PND_AICA_CHECK") != 0;
+        tr_check = getenv("PND_AICA_CHECK") ? atoi(getenv("PND_AICA_CHECK")) == 2 ? 2 : 1 : 0;
     }
     for (int f = 0; f < frames;) {
         const int n = frames - f < batch ? frames - f : batch;

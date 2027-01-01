@@ -3,6 +3,7 @@
 # build_arm.sh [-t]: Arcade House of the Dead 2 for the MiSTer: build/native/hotdarc.mister. -t: its translator's parts first (after a change of sh4.c, the routines by hand or the translator): no code of the game's is in it, that is translated while the game runs (sh4_jit.c)
 cd "$(dirname "$0")/.." || exit 1
 [ -n "${PGO+x}" ] || { [ -f hotdarc/port/mister.profdata ] && PGO=port/mister.profdata; }
+[ -n "${PGO+x}" ] || { [ -f hotd/port/mister.profdata ] && PGO=../hotd/port/mister.profdata; }    # (the Dreamcast version's, for what the two share)
 B="podman run --rm --network none --security-opt label=disable -v $PWD:/work -w /work/hotdarc"
 rm -f hotdarc/build/native/hotdarc.arm hotdarc/build/native/hotdarc.mister      # (a build that fails leaves none: an old one was timed as the new, 2026-12-29)
 [ "$1" = "-t" ] && { $B -e VON_JIT=1 vo-port-arm python3 -B tools/10-port/von_tr.py || exit 1; }

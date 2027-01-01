@@ -226,11 +226,13 @@ static int state_fits(const char *name)
     fclose(f); f = 0; looking = 0; m = (uint32_t)bad; bad = 0;
     return !m;
 }
+static unsigned long every; static char every_name[300];      /* STATE_EVERY=N:NAME (tests): every N pictures one, NAME_PICTURE.st */
 void state_init(void)
 {
     const char *e = getenv("STATE_SAVE"), *q;
     if (getenv("STATE_REFUSED")) say("State could not be loaded"), say_till = 1200;      /* (the start script, after a load that ended with 2: the game from its beginning instead) */
     if (e && (q = strchr(e, ':'))) { want_at = strtoul(e, 0, 10); snprintf(want_name, sizeof want_name, "%s", q + 1); state_wanted |= 1; }
+    if ((e = getenv("STATE_EVERY")) && (q = strchr(e, ':')) && strtoul(e, 0, 10)) { want_at = every = strtoul(e, 0, 10); snprintf(every_name, sizeof every_name, "%s", q + 1); state_wanted |= 1; }
 }
 void state_ask(const char *file) { want_at = 0; snprintf(want_name, sizeof want_name, "%s", file); state_wanted |= 1; }     /* (tests) */
 void hw_clocks_on(uint64_t ns);
@@ -244,7 +246,7 @@ void state_save_now(void)
     if (port_in_interrupt() || !pvr_state_quiet()) return;
     for (int i = 0; !pnd_vr2_state_quiet(); i++) { static int said; if (i == 1000) { if (!said++) fprintf(stderr, "state: the picture before does not end\n"); return; } usleep(200); }     /* (the core draws one behind; its end is raised by the ticker) */
     if (writing) return;
-    state_wanted &= ~1;
+    if (every) snprintf(want_name, sizeof want_name, "%s_%lu.st", every_name, want_at), want_at += every; else state_wanted &= ~1;
     pnd_models_wait();
     mem = mmap(0, MEM_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (mem == MAP_FAILED) { say("State not saved"); return; }

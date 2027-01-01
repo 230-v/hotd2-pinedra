@@ -106,6 +106,7 @@ static struct tex {
     unsigned spoilt;                             /* how often its original was written: one that always is is left alone */
     uint32_t word[64];
     unsigned long again;                         /* no room: not before this picture once more */
+    int touched;                                 /* the program stored near it while its copy was made: the maker compares all of it */
     int rough;                                   /* the maker's: made the quick way, to be made well when nothing else waits */
     unsigned long looked;                        /* the frame of the game thread's last look at the original */
 } tex[N];
@@ -113,7 +114,7 @@ static uint8_t map_wrote[256];
 /* 2026-12-29: game thread's alone: the 32 KB pieces of texture memory that any entry's original lies in. A film's picture comes in some twenty
    thousand small writes, and each went through the whole list twice: 54 pictures a second for 59.5 */
 static uint8_t watched[PORT_VRAM_CORE >> 15];
-static unsigned long n_unseen, n_made, n_stale, n_full, n_patched, n_seen;
+static unsigned long n_nolist, n_unseen, n_made, n_stale, n_full, n_patched, n_seen;
 static uint64_t made_bytes;
 
 /* 64 words of the original, spread over it: as they were in what the copy was made from (word), and now */
@@ -123,11 +124,13 @@ static int same(const struct tex *t, uint32_t from, uint32_t step)
     for (uint32_t i = from; i < 64; i += step) if (*(volatile uint32_t *)(VRAM64 + t->base + spot(t, i)) != t->word[i]) return 0;
     return 1;
 }
-static void spoil(struct tex *t)
+uint32_t mips_say;
+static void __attribute__((noinline)) spoil(struct tex *t)
 {
     int s = __atomic_load_n(&t->state, __ATOMIC_ACQUIRE);
     if (s == EMPTY || s == STALE) return;
     t->stale_at = port_frames, t->spoilt++;
+    { /* VON_MIPS_SAY=PLACE (hex): what becomes of one texture's copy */ extern uint32_t mips_say; if (mips_say && t->base == mips_say) fprintf(stderr, "von_mips: %06X (%u) dropped the %u. time, picture %lu, from %p\n", t->base, t->side, t->spoilt, port_frames, __builtin_return_address(0)); }
     __atomic_store_n(&t->state, STALE, __ATOMIC_RELEASE);
     n_stale++;
 }
@@ -255,6 +258,40 @@ void von_mips_wrote(uint32_t a, uint32_t n)
 }
 
 /* game thread: whole parameters on their way to the core, in the queue's own copy */
+static uint32_t kept_size(uint32_t side)
+{ uint32_t n = 2048; for (uint32_t s = 1; s <= side; s *= 2) n += s < 4 ? 1 : s * s / 4; return n; }
+static uint32_t level_bytes(const struct tex *t) { uint32_t n = 3; for (uint32_t k = 1; k <= t->side; k *= 2) n += k * k; return n * t->by; }      /* one not compressed, with its levels */
+#ifdef PORT_HOTD2A
+/* (2027-01-01) the kilobyte at `a`, in which the program itself has stored something: a copy goes only if its original has changed there. The arcade House of the Dead 2 stores a word at
+   400000 once a picture, without changing anything; chapter 6's first hall has a texture of 70 % of the screen across that place, whose copy was dropped before it was ever used:
+   the core drew 18 ms for 10. The copy holds the original: its blocks first, its own level last */
+static int as_copied(const struct tex *t, uint32_t a, uint32_t e)
+{
+    if (t->vq && !kept) return 0;
+    if (a < t->base) a = t->base;
+    if (e > t->base + t->bytes) e = t->base + t->bytes;
+    const uint32_t own = t->vq ? t->side * t->side / 4 : t->bytes, last = (t->vq ? kept_size(t->side) : level_bytes(t)) - own;     /* where the own level begins in the copy */
+    for (; a < e; a += 4) {
+        const uint32_t at = a - t->base, c = t->vq ? at < 2048 ? at : last + at - 2048 : last + at;
+        if (*(volatile uint32_t *)(VRAM64 + a) != *(volatile uint32_t *)(VRAM64 + t->to + c)) return 0;
+    }
+    return 1;
+}
+void von_mips_stored(uint32_t a)
+{
+    const uint32_t e = a + 1024, k = a >> 15;
+    if (von_mips != 1) { von_mips_wrote(a, 1024); return; }
+    shut(a, e, "stores");
+    if (!watched[k]) return;
+    for (int i = 0; i < N; i++) {
+        struct tex *t = &tex[i];
+        const int st = __atomic_load_n(&t->state, __ATOMIC_ACQUIRE);
+        if ((st != MAKING && st != READY) || a >= t->base + t->bytes || e <= t->base) continue;
+        __atomic_store_n(&t->touched, 1, __ATOMIC_SEQ_CST);                      /* (the maker may be at its end just now: it looks at this after saying READY) */
+        if (__atomic_load_n(&t->state, __ATOMIC_SEQ_CST) == READY && !as_copied(t, a, e)) spoil(t);
+    }
+}
+#endif
 void von_mips_params(uint32_t *w, uint32_t n)
 {
     static int pair, half;                       /* pair: a corner of this header's is two parameters long */
@@ -293,7 +330,7 @@ void von_mips_params(uint32_t *w, uint32_t n)
                 e = q;
             } else if (q->base == base && q->side == side && q->by == by && q->vq == vq && (!vq || q->f == f)) e = q;
         }
-        if (!e) continue;
+        if (!e) { n_nolist++; continue; }
         e->used = port_frames;
         if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != READY) continue;
         if (e->looked != port_frames) {          /* once a frame, 16 of the 64 words, by turns */
@@ -478,7 +515,6 @@ static uint8_t nearest_sorted(uint8_t (*code)[256], const uint8_t *b, int first,
         return order[at];
     }
 }
-static uint32_t kept_size(uint32_t side) { uint32_t n = 2048; for (uint32_t s = 1; s <= side; s *= 2) n += s < 4 ? 1 : s * s / 4; return n; }
 static void make_kept(const struct tex *t, uint8_t *out, const uint8_t *packed, int rough)         /* out: kept_size, the blocks and then the levels, the smallest first */
 {
     static uint16_t lv[256 * 256 * 4 / 3 + 64];
@@ -545,7 +581,7 @@ static void make(struct tex *t)
     }
     int was = WANTED;
     if (!__atomic_compare_exchange_n(&t->state, &was, MAKING, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
-    t->to = to, t->size = size;
+    t->to = to, t->size = size; __atomic_store_n(&t->touched, 0, __ATOMIC_SEQ_CST);
     static uint8_t packed[2048 + 512 * 512 / 4] __attribute__((aligned(64)));
     const uint8_t *const got = t->vq ? packed : b + off[k - 1];
     memcpy((uint8_t *)got, VRAM64 + t->base, t->bytes);
@@ -581,7 +617,8 @@ static void make(struct tex *t)
     for (uint32_t k_ = to >> 15; k_ <= (to + size - 1) >> 15; k_++) lost |= __atomic_load_n(&gone[k_], __ATOMIC_SEQ_CST);      /* (the game came meanwhile) */
 #endif
     if (lost || !same(t, 0, 1)) spoil(t);
-    else if (__atomic_compare_exchange_n(&t->state, &was, READY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) n_made++, made_bytes += size;
+    else if (__atomic_compare_exchange_n(&t->state, &was, READY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { n_made++, made_bytes += size; if (mips_say && t->base == mips_say) fprintf(stderr, "von_mips: %06X copy made, picture %lu\n", t->base, port_frames); }
+    if (__atomic_load_n(&t->touched, __ATOMIC_SEQ_CST) && __atomic_load_n(&t->state, __ATOMIC_ACQUIRE) == READY && memcmp(got, VRAM64 + t->base, t->bytes)) spoil(t);
 }
 /* 2026-12-31: a scene's textures all want their copies at once, and until they have them the core draws at a third of the speed: so each is made the quick way first (only the sixteen blocks
    nearest in brightness looked at), and well when none waits any more: the same levels over the first ones, in place. VON_MIPS_ROUGH=0: well at once */
@@ -643,6 +680,9 @@ static void *maker(void *arg)
         for (int i = 0; i < N; i++) {
             struct tex *t = &tex[i];
             const int s = __atomic_load_n(&t->state, __ATOMIC_ACQUIRE);
+            /* (2027-01-01) not drawn with for ten seconds and never made: its place in the list for others. They stayed for good: after some seven minutes of the arcade House of the Dead 2 all
+               N were taken, no new texture had its levels, and the core needed 50 ms a picture (17 to 38 pictures a second in chapter 2) */
+            if (s == WANTED && port_frames - t->used > 600) { int was = WANTED; __atomic_compare_exchange_n(&t->state, &was, EMPTY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); continue; }
             if (s == WANTED && port_frames < t->again) continue;
 #ifdef PIECES
             if (s == WANTED && port_frames - t->used > 60) continue;     /* (not drawn with now) */
@@ -650,7 +690,7 @@ static void *maker(void *arg)
             if (s == WANTED) { waiting = 1; pnd_ev(18, (int)(t->bytes >> 10)); make(t); pnd_ev(19, t->state); }
             else if (s == STALE && port_frames - t->stale_at > KEEP) {
                 t->size = 0;
-                if (t->spoilt < 8 || port_frames - t->stale_at > 1200) {
+                if (t->spoilt < 8 || port_frames - t->stale_at > 1200 || port_frames - t->used > 600) {
                     if (t->spoilt >= 8) t->spoilt = 0;
                     __atomic_store_n(&t->state, port_frames - t->used > 600 ? EMPTY : WANTED, __ATOMIC_RELEASE);
                 }
@@ -666,6 +706,7 @@ void von_mips_start(void)
     const char *e = getenv("VON_MIPS");
     pthread_t t;
     von_mips = e ? atoi(e) : 1;
+    if ((e = getenv("VON_MIPS_SAY"))) mips_say = (uint32_t)strtoul(e, 0, 16);
     optimised = !chosen("VON_GRAPHICS", "graphics", "original");
     if ((e = getenv("VON_MIPS_D")) && atoi(e) > 0 && atoi(e) < 16) d_adjust = (uint32_t)atoi(e);
 #if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
@@ -714,8 +755,8 @@ void von_mips_report(void)
       fprintf(stderr, "von_mips: %lu pieces lent, %lu given back\n", n_lent, n_back);
       fprintf(stderr, "von_mips: of 512 pieces %d the game's, %d copies'; %d textures known; %s\n", g, o, u, m); }
 #endif
-    fprintf(stderr, "von_mips: %lu copies made (%llu KB), %lu dropped, %lu times no room; %lu of %lu headers of big textures without levels drawn with them; %lu changes unseen by the hook\n",
-            n_made, (unsigned long long)(made_bytes >> 10), n_stale, n_full, n_patched, n_seen, n_unseen);
+    fprintf(stderr, "von_mips: %lu copies made (%llu KB), %lu dropped, %lu times no room; %lu of %lu headers of big textures without levels drawn with them; %lu changes unseen by the hook; %lu found the list full\n",
+            n_made, (unsigned long long)(made_bytes >> 10), n_stale, n_full, n_patched, n_seen, n_unseen, n_nolist);
 }
 #else
 void von_mips_wrote(uint32_t a, uint32_t n) { (void)a; (void)n; }
@@ -726,4 +767,7 @@ const void *von_mips_lent(uint32_t a) { (void)a; return 0; }
 void von_mips_read(uint32_t a) { (void)a; }
 void von_mips_hold(int on) { (void)on; }
 void von_mips_report(void) { }
+#ifdef PORT_HOTD2A
+void von_mips_stored(uint32_t a) { (void)a; }
+#endif
 #endif

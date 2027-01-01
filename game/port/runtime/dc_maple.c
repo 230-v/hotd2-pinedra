@@ -246,9 +246,11 @@ static void un_picture(void)
 {
     static int asked = -1; extern unsigned long port_frames;
     if (asked < 0) asked = getenv("HOTD_UNLOCK") ? atoi(getenv("HOTD_UNLOCK")) : 0;
-    const int on = asked || (aim_osd && aim_osd("unlock") > 0);
+    static unsigned long until; if (!until) until = getenv("HOTD_UNLOCK_UNTIL") ? strtoul(getenv("HOTD_UNLOCK_UNTIL"), 0, 10) : ~0ul;      /* (a test: off again at that picture) */
+    const int on = (asked && port_frames < until) || (aim_osd && aim_osd("unlock") > 0), was = un_on;
     if (on && !un_on) { pthread_mutex_lock(&card_mx); if (port_frames < 300 || getenv("STATE_LOAD")) un_from_card(card); else memcpy(un_own, un_live(), UN_N); un_on = 1; pthread_mutex_unlock(&card_mx); }
     if (!on && un_on) { pthread_mutex_lock(&card_mx); memcpy(un_live(), un_own, UN_N); un_to_card(card); un_on = 0; pthread_mutex_unlock(&card_mx); }
+    if (on != was) { const uint8_t *t = un_live(); unsigned m = 0, n = 0; for (int i = 0; i < 20; i++) m += t[i]; for (int i = 20; i < 53; i++) n += t[i]; fprintf(stderr, "unlock: %s at picture %lu; medals %u, items %u, extras %02X in the game now\n", on ? "on" : "off", port_frames, m, n, t[53]); }
     if (on && port_frames > 120) un_full(un_live());
 }
 #endif

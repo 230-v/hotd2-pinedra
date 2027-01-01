@@ -81,9 +81,10 @@ void pvr_vram_stored(uint32_t a)
 {
     const uint32_t k = a == ~0u ? ~0u : (a & VRAM_MASK) >> 10;
     if (k == stored_at) return;
-    if (stored_at != ~0u) von_mips_wrote(stored_at << 10, 1024);
+    extern void von_mips_stored(uint32_t a);
+    if (stored_at != ~0u) von_mips_stored(stored_at << 10);
     stored_at = k;
-    if (k != ~0u) von_mips_wrote(k << 10, 1024);
+    if (k != ~0u) von_mips_stored(k << 10);
 }
 #endif
 void pnd_vr2_settle(void);

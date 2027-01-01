@@ -220,17 +220,71 @@ static int unpack_both(uint32_t k)
     }
     return 0;
 }
-/* the whole unpacker (loading screens): the translation's, once the second core has read all it was given */
-int von_k_06863c(void) { extern void von_over(u32 lo, u32 hi); von_over(0, 0x1FFFFFFFu); return 0; }
+/* 0C06863C(r4 packed, r5 to): the whole unpacker, loading screens; r0 how many bytes, r3 where they begin. By hand from RAM to RAM (2027-01-01); elsewhere the translation's, as with PND_UNPACK=0.
+   =2: unpacked here beside it and compared at the next call, before that writes anything */
+static uint32_t unpack_all(uint32_t a, uint32_t to, uint8_t *out, uint32_t most, uint32_t *end)
+{
+    uint32_t o = 0, m = 9, b = (uint32_t)(int32_t)AT(int8_t, RAM_AT(a)), t; a++;
+#define BYTE(x) AT(uint8_t, RAM_AT(x))
+#define BIT(t) do { t = b & 1; b >>= 1; if (!--m) { b = (uint32_t)(int32_t)(int8_t)BYTE(a); a++; m = 8; t = b & 1; b >>= 1; } } while (0)
+    for (;;) {
+        BIT(t);
+        if (t) { if (o >= most) return 0; out[o++] = BYTE(a); a++; continue; }
+        BIT(t);
+        uint32_t back, len;
+        if (!t) {
+            BIT(t); len = t; BIT(t); len = len * 2 + t + 2;
+            back = BYTE(a) | 0xFFFFFF00u; a++;
+        } else {
+            const uint32_t lo = BYTE(a), hi = BYTE(a + 1); a += 2;
+            back = lo | hi << 8;
+            if (!back) break;
+            back = back >> 3 | 0xFFFFE000u;
+            if (lo & 7) len = (lo & 7) + 2; else len = BYTE(a) + 1u, a++;
+        }
+        if (o + len > most) return 0;
+        for (; len; len--, o++) { const uint32_t f = o + back; out[o] = f < o ? out[f] : BYTE(to + f); }      /* (from before its beginning: what lies there) */
+    }
+#undef BIT
+#undef BYTE
+    *end = a; return o;
+}
+int von_k_06863c(void)
+{
+    extern void von_over(u32 lo, u32 hi);
+    static int how = -1; static uint8_t *side; static uint32_t was_to, was_n; static unsigned long calls, bytes, bad, left;
+    if (how < 0) how = getenv("PND_UNPACK") ? atoi(getenv("PND_UNPACK")) : 1;
+    von_over(0, 0x1FFFFFFFu);
+    if (was_n) { bad += memcmp(side, &AT(uint8_t, RAM_AT(was_to)), was_n) != 0; was_n = 0; if (calls % 100 == 0) fprintf(stderr, "unpack, whole: %lu calls, %lu bytes, %lu not as the translation's, %lu left to it\n", calls, bytes, bad, left); }
+    const uint32_t a = sh4c.r[4], to = sh4c.r[5]; uint32_t end = 0;
+    if (!how || !IN_RAM32(a) || !IN_RAM32(to)) { left++; return 0; }
+    const uint32_t room = 0x02000000u - (to & 0x01FFFFFFu), most = room < 0x00400000u ? room : 0x00400000u;
+    if (how == 2 && !side && !(side = malloc(0x00400000u))) return 0;
+    const uint32_t n = unpack_all(a, to, how == 2 ? side : &AT(uint8_t, RAM_AT(to)), most, &end);
+    if (!n) { left++; return 0; }                    /* (too long, or nothing: again by the translation, from the beginning) */
+    calls++, bytes += n;
+    if (how == 2) { was_to = to, was_n = n; return 0; }
+    sh4c.r[4] = end; sh4c.r[5] = to + n; sh4c.r[3] = to; sh4c.r[0] = n;
+    sh4_budget -= 200 + (int)(n < 100000 ? n : 100000);
+    sh4c.pc = sh4c.pr;
+    return 1;
+}
 int von_k_0686d2(void)
 {
     static int how = -1;
     if (how < 0) how = getenv("PND_UNPACK") ? atoi(getenv("PND_UNPACK")) : 1;
-    const uint32_t k = sh4c.r[14];
-    if (!how || (sh4c.pr & 0x1FFFFFFFu) != 0x0C0A3BE8u || (sh4c.r[13] & 0x1FFFFFFFu) != 0x0C0686D2u || !k || k > 512) return 0;
+    /* (2027-01-01) the same loop of 512 stands in two more places, its count and this routine's address in other registers: loading screens wait in them until all has come: 7 and 9 seconds
+       of a still picture before chapters 2 and 3, 5.2 million calls, half of them with nothing to unpack */
+    static const struct { uint32_t back; uint8_t count, fn; } L[3] = { { 0x0C0A3BE8u, 14, 13 }, { 0x0C0A3F8Au, 13, 12 }, { 0x0C0A4022u, 11, 10 } };
+    const uint32_t back = sh4c.pr & 0x1FFFFFFFu; int l = 0;
+    while (l < 3 && L[l].back != back) l++;
+    if (l == 3) return 0;
+    uint32_t *const count = &sh4c.r[L[l].count];
+    const uint32_t k = *count;
+    if (!how || (sh4c.r[L[l].fn] & 0x1FFFFFFFu) != 0x0C0686D2u || !k || k > 512) return 0;
     if (!AT(uint8_t, UP)) {                          /* nothing to unpack: the turn's other calls would find the same */
         if (how == 2) return 0;
-        sh4c.r[14] = 1; sh4c.r[0] = 0; sh4_budget -= 40;
+        *count = 1; sh4c.r[0] = 0; sh4_budget -= 40;
         sh4c.pc = sh4c.pr;
         return 1;
     }
@@ -238,7 +292,7 @@ int von_k_0686d2(void)
     if (how == 2) return unpack_both(k);
     const uint32_t done = unpack_steps(k);
     if (!done) return 0;
-    sh4c.r[14] = k - done + 1;
+    *count = k - done + 1;
     sh4c.r[0] = 0;
     sh4_budget -= 600;
     sh4c.pc = sh4c.pr;
