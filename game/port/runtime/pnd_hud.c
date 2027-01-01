@@ -5,7 +5,8 @@
    anything of the game's (the translucent list is sorted by depth), the depth test off. The game's state is untouched.
    Off unless PND_HUD is odd (1: the statistics), or Pinedra Collection's Performance overlay is on
    (/media/fat/pinedra/settings/all.cfg: overlay=1 or 2), as the GL driver's; Alt + Print Screen turns it on and off, as
-   the GL driver's (the core's input ring, read with a position of its own: the game still gets every key).
+   the GL driver's (the core's input ring, read with a position of its own: the game still gets every key); so does the
+   line "fps" of the game's own page "Debug" in the OSD (osd.txt), whenever its choice changes.
    The font's texture, 256 x 256 ARGB4444 (128 KB), goes into texture memory at GAME_HUD_TEX (game.h: a place this game
    leaves free) once, and only if that place is all zero; a checksum of it is checked every few seconds, and the overlay
    stops for good if anything else wrote there. */
@@ -224,7 +225,11 @@ static void graph_line(const float *v, float gx, float gw, float gy0, float gh, 
 static void draw(void)
 {
     char a[32], b[48];
-    const float w = 184, h = 70, x0 = 12, y0 = 480 - 34 - h;   /* (Virtual-On: bottom left, clear of its own figures) */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
+    const float w = 184, h = 70, x0 = 12, y0 = 24;             /* top left: the bullets and lives are at the bottom */
+#else
+    const float w = 184, h = 70, x0 = 12, y0 = 480 - 34 - h;   /* (bottom left, clear of its own figures) */
+#endif
     header(0, PANEL);
     box(x0, y0, x0 + w, y0 + h);
     header(1, WHITE);
@@ -292,7 +297,7 @@ static void vram_scan(void)
     static unsigned long n;
     if (on < 0) on = getenv("PND_VRAM_SCAN") ? atoi(getenv("PND_VRAM_SCAN")) : 0;
     if (on <= 0 || ++n % (unsigned long)on) return;
-    for (int b = 0; b < 512; b++) {
+    for (int b = 0; b < (GAME_HUD_TEX > 0x800000u ? 512 : 256); b++) {      /* 16 MB, the console 8 */
         const uint32_t *w = (const uint32_t *)(const void *)(VRAM64 + b * 0x8000);
         for (int i = 0; i < 0x2000 && !used[b]; i++) if (w[i]) used[b] = 1;
     }
@@ -304,10 +309,20 @@ static void vram_scan(void)
 }
 static int hud_drew;
 static void hud_draw(void);
+int aim_osd(const char *name) __attribute__((weak));     /* aim.c: a line's choice, -1 without the line */
+static void hud_line(void)
+{
+    static int was;                              /* (Off at the start leaves Collection's own setting as it is) */
+    const int is = aim_osd ? aim_osd("fps") : -1;
+    if (is < 0 || is == was) return;
+    was = is;
+    if (hud_mode() != (is == 1)) pnd_hud_toggle();
+}
 void pnd_hud_frame(void)
 {
     vram_scan();
     hud_keys();
+    hud_line();
     hud_draw();
     if (hud_drew)
         draw_end();
@@ -323,7 +338,7 @@ static void hud_draw(void)
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     const double c = ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
     if (last_t > 0) {
-        const double ms = t - last_t;
+        const double ms = t - last_t < 0 || t - last_t > 2000 ? 0 : t - last_t;      /* (a state loaded: another time) */
         hist[hist_at] = (float)ms;
         hist_cpu[hist_at] = (float)(c - last_cpu);
         hist_at = (hist_at + 1) % HIST;

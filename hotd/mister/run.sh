@@ -29,7 +29,7 @@ for s in /tmp/*_state[1-4].st; do
     [ -f "$s" ] && low || break
     case $s in /tmp/hotd_*) continue ;; esac
     b=${s##*_}
-    for c in /media/fat/games/*/save*/$b; do [ -f "$c" ] && [ ! "$s" -nt "$c" ] && cmp -s "$s" "$c" && { rm -f "$s"; echo "run.sh: $s leaves the memory, it is on the card"; break; }; done
+    n=${b#state}; for c in /media/fat/games/*/save*/$b /media/fat/savestates/*/*_${n%.st}.ss; do [ -f "$c" ] && [ ! "$s" -nt "$c" ] && cmp -s "$s" "$c" && { rm -f "$s"; echo "run.sh: $s leaves the memory, it is on the card"; break; }; done
 done
 up=
 for try in 1 2 3; do
@@ -62,10 +62,11 @@ if [ "${PND_FAIR:-0}" != 0 ]; then
     [ -f $F/cpu0/period ] && had="$(cat $F/cpu0/runtime) $(cat $F/cpu0/period)" && share 2500000 50000000
 fi
 back() { [ -z "$was" ] || clock "$was" > /dev/null; was=; [ -z "$had" ] || share $had; had=; }
-# should this script itself be killed outright, the clock goes back all the same once the game is gone
+# another clock chosen in the OSD while the game runs (aim.c writes it down): set at once. Should this script itself be killed outright, the clock goes back all the same once the game is gone
+rm -f /tmp/pnd_clock /tmp/hotd2_clock
 if [ "$was$had" ]; then
     me=$$ now=$was then=$had
-    ( trap '' HUP INT TERM; while kill -0 $me 2> /dev/null; do sleep 2; done
+    ( trap '' HUP INT TERM; while kill -0 $me 2> /dev/null; do sleep 1; [ -f /tmp/pnd_clock ] && { n=$(cat /tmp/pnd_clock); rm -f /tmp/pnd_clock; clock "$n" > /dev/null; echo "run.sh: ARM $(clock 0) MHz, by the OSD" >> /tmp/hotd2_clock; }; done
       while pidof hotd2.mister > /dev/null; do sleep 2; done; [ -z "$now" ] || clock "$now" > /dev/null; [ -z "$then" ] || share $then ) > /dev/null 2>&1 < /dev/null &
 fi
 trap 'kill $pid 2> /dev/null' TERM HUP INT
@@ -84,7 +85,24 @@ if [ -z "$PND_OSD_MAP" ] && [ -f osd.txt ] && [ -f /media/fat/pinedra/pinedra_os
     while IFS= read -r l; do case $l in PND_OSD_*=*) export "$l" ;; esac; done < /tmp/hotd2_osd
     echo "run.sh: OSD lines: ${PND_OSD_MAP:-none} $(cat /tmp/hotd2_osd_err)"
 fi
+# "CPU Clock" in the OSD, when it is not at its first choice, goes before the files
+[ "$VON_MHZ" ] || case $PND_OSD_CLOCK in 1) clock 800 > /dev/null ;; 2) clock 1200 > /dev/null ;; esac
 # the disc's .gdi and its tracks in disc/ here; the memory card is save/vmu.bin
+# save states on the card: where MiSTer's own cores have theirs, /media/fat/savestates/House of the Dead 2, or that folder on a drive or the network should it be there (MiSTer's order for its games folders). Not with SAVE=DIR (tests)
+if [ -z "$STATE_FILES" ] && [ -z "$SAVE" ]; then
+    d=/media/fat/savestates/House\ of\ the\ Dead\ 2
+    for r in /media/usb0 /media/usb1 /media/usb2 /media/usb3 /media/usb4 /media/usb5 /media/network /media/fat/cifs; do [ -d "$r/savestates/House of the Dead 2" ] && { d="$r/savestates/House of the Dead 2"; break; }; done
+    mkdir -p "$d" && export STATE_FILES="$d/House of the Dead 2"
+fi
+# the memory card (VMU): where MiSTer's cores have their saves, saves/Dreamcast, or that folder on a drive or the network should it be there. The card of an older version is copied there once, and stays where it was
+if [ -z "$SAVE" ] && [ -z "$VMU_FILE" ]; then
+    d=/media/fat/saves/Dreamcast
+    for r in /media/usb0 /media/usb1 /media/usb2 /media/usb3 /media/usb4 /media/usb5 /media/network /media/fat/cifs; do [ -d "$r/saves/Dreamcast" ] && { d="$r/saves/Dreamcast"; break; }; done
+    mkdir -p "$d" && export VMU_FILE="$d/House of the Dead 2" VMU_SHARED="$d/Shared VMU"
+    [ -f save/vmu.bin ] && [ ! -f "$VMU_FILE.bin" ] && cp save/vmu.bin "$VMU_FILE.bin.new" && mv "$VMU_FILE.bin.new" "$VMU_FILE.bin"
+fi
+export VMU_PICK="${VMU_PICK:-/media/fat/config/House of the Dead 2.s0}"
+export PND_LOADING="The House of the Dead 2"
 SAVE=${SAVE:-save}; mkdir -p "$SAVE"           # (another folder for tests: SAVE=DIR)
 while :; do
     ./hotd2.mister --data disc --vmu "$SAVE" --headless "$@" > log.txt 2>&1 &
@@ -92,8 +110,9 @@ while :; do
     wait $pid; s=$?
     kill -0 $pid 2> /dev/null && { wait $pid; s=$?; }
     case $s in                         # "Reset game" and "Load state" in the OSD (aim.c, state.c): once more
-        9) unset STATE_LOAD; echo "run.sh: reset" ;;
-        10) export STATE_LOAD="$(cat /tmp/hotd_load)"; echo "run.sh: restore state: $STATE_LOAD" ;;
+        9) unset STATE_LOAD STATE_REFUSED; echo "run.sh: reset" ;;
+        10) unset STATE_REFUSED; export STATE_LOAD="$(cat /tmp/hotd_load)"; echo "run.sh: restore state: $STATE_LOAD" ;;
+        2) [ "$STATE_LOAD" ] || break; unset STATE_LOAD; export STATE_REFUSED=1; echo "run.sh: the state could not be loaded: from the beginning" ;;     # (state.c)
         *) break ;;
     esac
 done

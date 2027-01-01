@@ -1,4 +1,4 @@
-/* von_worker.h (Virtual-On): the second core's queue (von_worker.c) and its jobs (von_kernel.c) */
+/* von_worker.h : the second core's queue (von_worker.c) and its jobs (von_kernel.c) */
 #ifndef VON_WORKER_H
 #define VON_WORKER_H
 #include <stdint.h>

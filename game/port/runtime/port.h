@@ -1,7 +1,7 @@
 /* port.h: what the native runtime's x86-64 C shares (port/runtime/). The game's own C never includes it. */
 #ifndef PORT_H
 #define PORT_H
-#if (defined(PORT_HOTD2) || defined(PORT_DCVO) || defined(PORT_VOARC)) && !defined(PORT_STATES)
+#if (defined(PORT_HOTD2A) || defined(PORT_HOTD2)) && !defined(PORT_STATES)
 #define PORT_STATES 1                            /* save states and the pause (state.c) */
 #endif
 

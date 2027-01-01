@@ -13,14 +13,24 @@
    with bit 7, it goes on with the same header. r8: 0 lit; an odd number not lit; else lit and with a shine, r8 the shine's table.
    The strips' words are read here, for where the list goes on; the points are turned by the worker on the second core (von_worker.c), or here where there is none. */
 #include "sh4_tr.h"
-#if defined(PORT_HOTD2)
+/* The arcade's House of the Dead 2 (PORT_HOTD2A, hotdarc/port/tr.json) has them too, a little newer (2026-12-30): the shine is a power (its number r8, 4 to 28h, a step into a row of
+   multiplications) and no table, a strip's corners have their own address as first word, and the lamps lie elsewhere */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
 #define HOTD_LIB 1
 #endif
+#ifdef PORT_HOTD2A
+#define LAMP_AT 0x0C9BF918u
+#define LAMP_MASK 0x0C0CBC30u
+#define LAMP_AMB 0x0C0CBC24u
+#define LAMP_BASE 0x0C0CB9A0u
+#define LAMP_SLOTS 0x0C0CB9F8u
+#else
 #define LAMP_AT 0x0C4C4818u
 #define LAMP_MASK 0x0C04DAB0u
 #define LAMP_AMB 0x0C04DAA4u
 #define LAMP_BASE 0x0C04D860u
 #define LAMP_SLOTS 0x0C04D8B8u
+#endif
 #if defined(SH4_TR)
 #undef c
 #include <stdio.h>
@@ -50,9 +60,33 @@ static inline u32 fbits(float f) { u32 u; memcpy(&u, &f, 4); return u; }
 static inline float dot4(const float *a, const float *b) { return SH4_FAST_V ? pnd_fipr_fast(a, b) : sa_fipr(a, b); }
 static inline s32 ftrc(float x) { return x >= 2147483648.0f ? 0x7FFFFFFF : x <= -2147483648.0f ? (s32)0x80000000 : (s32)x; }
 
+#ifdef PORT_HOTD2A
+/* s: how far a corner's normal looks half way between light and eye; no: r8, which power */
+#define SHINE_OK(r8) (!((r8) & 3) && (r8) <= 0x28u)
+static inline float shine_of(float s, u32 no)
+{
+    if (!(s > 0.0f)) return 0.0f;
+    s *= s; s += s;
+    if (!(s > 1.0f)) return 0.0f;
+    s -= 1.0f; s *= s;
+    const float s2 = s * s;
+    switch (no >> 2) {
+    default: return s;
+    case 2: return s2;
+    case 3: return s * s2;
+    case 4: return s2 * s2;
+    case 5: return s * (s2 * s2);
+    case 6: return s * s2 * s2;
+    case 7: return s * s2 * (s2 * s2);
+    case 8: { const float a = s2 * s2; return a * a; }
+    case 9: { float a = s2 * s2; a *= a; return a * a; }
+    case 10: { float a = s2 * s2; a *= a; a *= a; return a * a; }
+    }
+}
+#endif
 #define HOLD 64
 enum { LIT, PLAIN, SHINY };
-struct strips { u32 kind; float m[16], light[4], half[4]; u32 at, table, q, n, ram, threes; };   /* threes: single triangles, one count before all of them (0C040D60) */
+struct strips { u32 kind; float m[16], light[4], half[4]; u32 at, table, q, n, ram, threes; const char *src; };   /* src: where the corners are read: the game's own memory, or a copy of them (hand_over). threes: single triangles, one count before all of them (0C040D60) */
 _Static_assert(sizeof(struct strips) <= VON_JOB_MAX, "VON_JOB_MAX");
 
 /* where the vertices go: the worker's place, the queue's words, or each the way a flush takes */
@@ -94,9 +128,11 @@ static void turn_all(const struct strips *j, int way, int worker)
 {
     static __attribute__((aligned(32))) u32 hold[2][HOLD][8];        /* (two threads at most: the worker's, the game's) */
     u32 (*w)[8] = hold[worker];
-    const char *s = P(j->at);
+    const char *s = j->src;
     const u32 shiny = j->kind == SHINY;
+#ifndef PORT_HOTD2A
     const float *const table = shiny ? P(j->table) : 0;
+#endif
     int mid = 0;
     u32 k = 0, q = j->q, pcw = j->kind == LIT ? q + 32 : q - 32;
 #ifdef NEON
@@ -136,6 +172,9 @@ static void turn_all(const struct strips *j, int way, int worker)
 #ifdef HOTD_LIB                               /* (and the shiny kind's is its own address) */
             else if (j->kind == SHINY) o[0] = q;
 #endif
+#ifdef PORT_HOTD2A
+            else if (1) o[0] = q;
+#endif
             else o[0] = j->kind == PLAIN ? q + 24 : pcw;
             pcw = q;
             o[1] = fbits(t[1] * d); o[2] = fbits(t[2] * d); o[3] = fbits(d);
@@ -147,8 +186,12 @@ static void turn_all(const struct strips *j, int way, int worker)
                 if (a > 0.0f) {
                     if (shiny) {
                         const float nh[4] = { v[4], v[5], v[3], a }, h[4] = { j->half[0], j->half[1], j->half[2], 0.0f };
+#ifdef PORT_HOTD2A
+                        shine = shine_of(dot4(nh, h), j->table);
+#else
                         const s32 i = ftrc(dot4(nh, h));
                         if (i > 309) memcpy(&shine, (const char *)table + (u32)i * 4, 4);
+#endif
                     }
                     l += a;
                 }
@@ -186,6 +229,38 @@ static inline void reach(const u32 *s, u32 at, const u32 *first, u32 *lo, u32 *h
     if (v + 32 > *hi) *hi = v + 32;
 }
 static u32 n_sent;
+/* 2026-12-31: a model bent and drawn several times a picture (each zombie's parts, chapter 3's street of the arcade House of the Dead 2: 9 waits and 3.2 of 16 ms a picture): the game had to wait
+   until the worker had read it before it could bend it again. A model that was waited for once is from then on handed over as a copy: the job reads that, and nobody waits. The ring's sixteen
+   parts: before one is used again the last job that reads it is done. PND_HAND=0: off, 2: every model (a test) */
+extern unsigned long port_frames;
+#define HAND_PART 0x20000u
+static __attribute__((aligned(64))) char hand_ring[16][HAND_PART];
+static u32 hand_place[16], hand_used[16], hand_now, hand_at, again[1024]; static unsigned long hand_n, hand_bytes;
+static void again_wait(u32 i) { const u32 a = sent[i].at; if (a) again[a >> 5 & 1023] = a; von_wait_for(sent[i].place); }
+static const char *hand_over(u32 start, u32 *lo, u32 *hi)       /* lo to hi: all it reads; both 0 when copied */
+{
+    static int mode = -1;
+    if (mode < 0) { const char *e = getenv("PND_HAND"); mode = e ? atoi(e) : 1; }
+    const u32 from = *lo & ~31u, n = *hi - from;
+    if (!mode || (mode < 2 && again[start >> 5 & 1023] != start) || n > 0x10000u) return P(start);
+    if (hand_at + n > HAND_PART) {
+        hand_now = (hand_now + 1) & 15; hand_at = 0;
+        if (hand_used[hand_now]) von_wait_for(hand_place[hand_now]);
+        hand_used[hand_now] = 0;
+    }
+    if (hand_n == 0 || hand_n == 9999) fprintf(stderr, "day_kernel: %lu models handed to the worker as copies, %lu KB, picture %lu\n", hand_n + 1, hand_bytes >> 10, port_frames);
+    char *const to = hand_ring[hand_now] + hand_at;
+    memcpy(to, P(from), n);
+    hand_at += (n + 63) & ~63u; hand_n++; hand_bytes += n;
+    *lo = *hi = 0;
+    return to + (start - from);
+}
+static void note_sent(u32 start, u32 lo, u32 hi)
+{
+    const u32 i = n_sent++ % SENT, place = von_place();
+    if (!hi) hand_place[hand_now] = place, hand_used[hand_now] = 1;
+    sent[i].at = hi ? start : 0; sent[i].place = place; sent[i].lo = lo & 0x1FFFFFFFu; sent[i].hi = hi & 0x1FFFFFFFu;
+}
 static unsigned long declined[8], shiny_calls;
 __attribute__((destructor)) static void told(void)
 {
@@ -203,7 +278,11 @@ static int strips_go(const u32 threes)
     const u32 start = sh4c.r[4], q = sh4c.r[6], r8 = sh4c.r[8];
     const u32 kind = !r8 ? LIT : (r8 & 1) ? PLAIN : SHINY;
     if (kind == SHINY && ++shiny_calls % 5000 == 1 && getenv("VON_WORKER_STATS")) fprintf(stderr, "shiny calls by hand: %lu\n", shiny_calls);
+#ifdef PORT_HOTD2A
+    if (kind == PLAIN || !SHINE_OK(r8)) NO(1);
+#else
 #define SHINE_OK(r8) (!((r8) & 3) && SH4_RAM1(r8))
+#endif
     if (!SH4_RAM1(start) || q >> 26 != 0xE0000000u >> 26 || (q & 31) || (kind == SHINY && !SHINE_OK(r8))) { static int n; if (n++ < 12) fprintf(stderr, "8C01D6C0: r4 %08X r6 %08X r8 %08X\n", start, q, r8); NO(1); }
     const u32 qacr = *(const u32 *)GA(0xFF000038u) & 0x1C, ram = qacr == 0x0C;
     if (qacr != (*(const u32 *)GA(0xFF00003Cu) & 0x1C) || !(ram || (qacr == 0x10 && !(q & 0x01800000u)))) NO(2);
@@ -215,6 +294,7 @@ static int strips_go(const u32 threes)
         const u32 *s = P(at + 4);
         const u32 *const first = s;
         for (u32 i = n; i; i--) {
+            __builtin_prefetch(s + 32);          /* (nothing here but waiting for each corner's memory: 7 of 16 ms in the arcade's chapter 3; the A9 fetches four lines at once) */
             const u32 *next = s + ((s[0] & 1) ? 8 : 2);
             if (!(s[0] & 1)) reach(s, at, first, &lo, &hi);
             if (i == 1) last = (s[0] & 1) ? (u32)(s - first) * 4 + at + 4 : (u32)(next - first) * 4 + at + 4 + s[1];
@@ -229,7 +309,10 @@ static int strips_go(const u32 threes)
     }
     struct strips here, *j = &here;
     const int plain = pvr_ta_plain() && !pvr_ta_raw_on(), later = (ram || plain || von_check) && von_worker_on();
+    if (at > hi) hi = at;
+    const char *const src = later ? hand_over(start, &lo, &hi) : P(start);
     if (later) j = von_job();
+    j->src = src;
     memcpy(j->m, sh4c.xf, 64);
     memcpy(j->light, sh4c.fr + 12, 16); memcpy(j->half, sh4c.fr + 8, 16);
     j->at = start; j->table = r8; j->kind = kind; j->q = q; j->n = total; j->ram = ram; j->threes = threes;
@@ -240,12 +323,15 @@ static int strips_go(const u32 threes)
     if (later) {
         if (von_check) here = *j;
         von_job_send();
-        { const u32 i = n_sent++ % SENT; if (at > hi) hi = at; sent[i].at = start; sent[i].place = von_place(); sent[i].lo = lo & 0x1FFFFFFFu; sent[i].hi = hi & 0x1FFFFFFFu; }
+        note_sent(start, lo, hi);
         if (ram) von_ram_jobs = 1;
         else if (von_check) { von_muted = 1; turn_all(&here, TO_QUEUE, 0); von_muted = 0; }
     } else turn_all(j, ram ? TO_RAM : plain ? TO_QUEUE : TO_FLUSH, 0);
     sh4c.r[4] = at; sh4c.r[5] += 32 * total; sh4c.r[6] = q + 32 * total;
     sh4c.r[0] = flags; if (threes) sh4c.r[9] = 0;
+#ifdef PORT_HOTD2A
+    sh4c.r[14] = threes ? at : SHINY_R14; if (1) ; else
+#endif
     sh4c.r[14] = kind == PLAIN ? W(at + 4) : kind == SHINY ? (threes ? at : SHINY_R14) : (total & 1) ? last + 24 : W(at + 4);
     sh4_budget -= 20 + 30 * (int)total;
     sh4c.pc = sh4c.pr;
@@ -271,7 +357,7 @@ int von_k_040d60(void)      /* PND_THREES=0: left to the translation */
    the strip's own number. That is only so where the list goes straight to the tile accelerator (any place there is the same); a list in memory is done here, exactly. */
 struct lamp { s32 type; float pos[3], col[3], dir[3], range, k2, k0, k1, edge, soft; };
 #define LAMPS 3
-struct lamps { u32 kind; float m[16]; u32 at, q, n, ram, near, dark; float inv;
+struct lamps { u32 kind; float m[16]; u32 at, q, n, ram, near, dark; float inv; const char *src;
     union { struct { float amb[3], base[4]; u32 n_lamps, s67[4][2]; struct lamp l[LAMPS]; }; struct { float light[4], half[4]; u32 table; }; }; };
 _Static_assert(sizeof(struct lamps) <= VON_JOB_MAX, "VON_JOB_MAX");
 struct corner { float d, x, y, w; u32 u, v, s6, s7; float c[4]; };
@@ -374,8 +460,12 @@ static inline void shaded1(const struct lamps *j, const float *v, float *c)
     c[0] += a;
     if (j->table) {
         const float nh[4] = { v[4], v[5], v[3], a }, h[4] = { j->half[0], j->half[1], j->half[2], 0.0f };
+#ifdef PORT_HOTD2A
+        c[1] = shine_of(dot4(nh, h), j->table);
+#else
         const s32 i = ftrc(dot4(nh, h));
         if (i > 309) memcpy(&c[1], (const char *)P(j->table) + (u32)i * 4, 4);
+#endif
     }
 }
 static inline const float *corner_at(const char **s)
@@ -388,7 +478,7 @@ static inline const float *corner_at(const char **s)
 }
 static void whole(const struct lamps *j, struct sink *o)
 {
-    const char *s = P(j->at);
+    const char *s = j->src;
     for (u32 left = j->n, first = 1; left; s += 4) {
         for (s32 n = *(const s32 *)s, k = (s += 4, n); k; k--, left--) {
             const float *v = corner_at(&s);
@@ -435,7 +525,11 @@ IN void whole_corner(struct sink *o, const struct corner *p, u32 pcw, u32 mask, 
 /* a * b + c rounded once, as the SH-4 does: the arcade has views with a near plane of 0.00001, where two roundings put the crossing up to 5 pixels off */
 static inline float fmac1(float a, float b, float c)
 {
+#ifdef PORT_HOTD2A
+    return (float)((double)a * b + c);
+#else
     return fmac(a, b, c);
+#endif
 }
 /* where the edge from a to b crosses the plane */
 IN void crossing(struct sink *o, const struct lamps *j, const struct corner *a, const struct corner *b, int last, int narrow)
@@ -461,7 +555,7 @@ IN void crossing(struct sink *o, const struct lamps *j, const struct corner *a, 
 #define CROSS(a, last) crossing(o, j, &S(a), &S(i), last, narrow)
 IN void cut(const struct lamps *j, struct sink *o, int narrow)
 {
-    const char *s = P(j->at);
+    const char *s = j->src;
     struct corner s4[4], p;
     const float *v4[4];
     if (!narrow) for (u32 k = 0; k < 4; k++) s4[k].s6 = j->s67[k][0], s4[k].s7 = j->s67[k][1];
@@ -533,7 +627,7 @@ IN void cut(const struct lamps *j, struct sink *o, int narrow)
 static void cut_threes(const struct lamps *j, struct sink *o)
 {
     enum { narrow = 1 };
-    const char *s = P(j->at + 4);
+    const char *s = j->src + 4;
     struct corner s4[4];
     for (u32 n = j->n; n; n--) {
         const float *v[3]; u32 h = 0, i;
@@ -553,11 +647,57 @@ static void cut_threes(const struct lamps *j, struct sink *o)
     }
 }
 enum { LAMPS_WHOLE = 16, LAMPS_CUT, STRIPS_CUT, THREES_CUT, QUADS };
+#ifdef PORT_HOTD2A
+/* 0C0C3100 (2026-12-30; caller 0C0C2D60 alone): four-cornered faces, one colour each, its first corner's. The word before the flags is the list's length (136 bytes a face, times two and a bit), then
+   8 bytes and four whole corners a face. The third corner ends the strip where the face is turned away, and the next face goes in its place; else the fourth does. Where the list goes straight to the
+   tile accelerator any place there is the same, so the worker does it and r5, r6 go on as if all were seen; a list in memory is done here, exactly */
+static int quads_last;                           /* the last one was seen (for the check) */
+static void quads(const struct lamps *j, struct sink *o)
+{
+    const char *s = j->src + 4;
+    for (u32 i = 0; i < j->n; i++, s += 136) {
+        const float *const v = (const float *)s;
+        float x[4], y[4], c = 1.0f, shine = 0.0f; u32 w[4][8];
+        __builtin_prefetch(s + 136); __builtin_prefetch(s + 200);
+        if (!j->dark) {
+            const float n[4] = { v[4], v[5], v[3], 0.0f }, a = dot4(n, j->light);
+            c = j->light[3];
+            if (a > 0.0f) c += a;
+            if (j->table) { const float nh[4] = { v[4], v[5], v[3], a }, h[4] = { j->half[0], j->half[1], j->half[2], 0.0f }; shine = shine_of(dot4(nh, h), j->table); }
+        }
+        for (u32 k = 0; k < 4; k++) {
+            float t[4];
+            turned(j->m, v + 8 * k, t);
+            const float d = 1.0f / t[0];
+            x[k] = t[1] * d; y[k] = t[2] * d;
+            w[k][0] = o->q + 32 * k; w[k][1] = fbits(x[k]); w[k][2] = fbits(y[k]); w[k][3] = fbits(d);
+            memcpy(w[k] + 4, v + 8 * k + 6, 8); w[k][6] = fbits(c); w[k][7] = fbits(shine);
+        }
+        const float e = (x[0] - x[1]) * (y[1] - y[2]), f = (y[0] - y[1]) * (x[1] - x[2]);
+        const int seen = e > f; const u32 n = seen ? 4 : 3;
+        if (seen) w[3][0] = (u32)((s32)(o->q + 120) >> 1); else w[2][0] = 0xFFFFFFFFu;
+        quads_last = seen;
+#ifdef SH4_TR_CHECK
+        if (sh4_wlog_on) {
+            sh4_wlog(o->q - 8, 4, w[0][6]); sh4_wlog(o->q - 4, 4, w[0][7]);
+            for (u32 k = 0; k < n; k++) for (u32 e_ = 0; e_ < (k ? 6 : 8); e_++) sh4_wlog(o->q + 32 * k + 4 * e_, 4, w[k][e_]);
+        }
+#endif
+        if (o->way == TO_RAM) { memcpy(P(0x0C000000u | (o->q & 0x03FFFFFFu)), w, 32 * n); if (seen) o->q += 128, o->total += 4; continue; }
+        if (o->k + n > HOLD) sink_out(o);
+        memcpy(o->w[o->k], w, 32 * n); o->k += n; o->total += n;
+        if (seen) o->q += 128;
+    }
+}
+#endif
 static u32 lamps_all(const struct lamps *j, int way, int worker)
 {
     static __attribute__((aligned(32))) u32 hold[2][HOLD][8];
     struct sink o = { hold[worker], 0, j->q, 0, way, j->kind < STRIPS_CUT, 0 };
     switch (j->kind) { case LAMPS_CUT: cut(j, &o, 0); break; case STRIPS_CUT: cut(j, &o, 1); break; case THREES_CUT: cut_threes(j, &o); break;
+#ifdef PORT_HOTD2A
+    case QUADS: quads(j, &o); if (way != TO_RAM) { sink_out(&o); return worker ? o.total : (o.q - j->q) / 32; } break;
+#endif
     default: whole(j, &o); }
     sink_out(&o);
     return o.total;
@@ -587,7 +727,7 @@ static int lamps_go(u32 kind)
         threes = W(at);
         if (threes - 1 >= 4096) NO(3);
         const u32 *s = P(at + 4), *const first = s;
-        for (u32 i = 3 * threes; i; i--) { if (!(s[0] & 1)) reach(s, at, first, &lo, &hi); s += (s[0] & 1) ? 8 : 2; }
+        for (u32 i = 3 * threes; i; i--) { __builtin_prefetch(s + 32); if (!(s[0] & 1)) reach(s, at, first, &lo, &hi); s += (s[0] & 1) ? 8 : 2; }
         total = 3 * threes, at += 4 + (u32)(s - first) * 4;
         if (!SH4_RAM1(at)) NO(3);
         flags = W(at);
@@ -595,7 +735,7 @@ static int lamps_go(u32 kind)
         const u32 n = W(at);
         if (n - 3 >= 4096) NO(3);
         const u32 *s = P(at + 4), *const first = s;
-        for (u32 i = n; i; i--) { if (!(s[0] & 1)) reach(s, at, first, &lo, &hi); s += (s[0] & 1) ? 8 : 2; }
+        for (u32 i = n; i; i--) { __builtin_prefetch(s + 32); if (!(s[0] & 1)) reach(s, at, first, &lo, &hi); s += (s[0] & 1) ? 8 : 2; }
         total += n;
         at += 4 + (u32)(s - first) * 4;
         if (total > 16384 || !SH4_RAM1(at)) NO(3);
@@ -607,9 +747,11 @@ static int lamps_go(u32 kind)
     if (!narrow) lamps_many[__builtin_popcount(mask)]++;
     if (__builtin_popcount(mask) > LAMPS) NO(4);
     const int plain = (narrow ? pvr_ta_plain() : pvr_ta_plain64()) && !pvr_ta_raw_on(), later = !lamps_here() && !ram && (plain || von_check) && von_worker_on();
+    if (at > hi) hi = at;
+    const char *const src = later ? hand_over(start, &lo, &hi) : P(start);
     struct lamps here, *j = &here;
     if (later) j = von_job();
-    j->kind = kind; j->at = start; j->q = q; j->n = threes ? threes : total; j->ram = ram; j->near = sh4c.r[12]; j->dark = dark;
+    j->src = src; j->kind = kind; j->at = start; j->q = q; j->n = threes ? threes : total; j->ram = ram; j->near = sh4c.r[12]; j->dark = dark;
     memcpy(j->m, sh4c.xf, 64); memcpy(&j->inv, &sh4c.r[7], 4);
     if (narrow) { memcpy(j->light, sh4c.fr + 12, 16); memcpy(j->half, sh4c.fr + 8, 16); j->table = dark ? 0 : r8; goto filled; }
     memcpy(j->amb, P(LAMP_AMB), 12); memcpy(j->base, P(LAMP_BASE), 16);
@@ -629,7 +771,7 @@ filled:
     if (later) {
         if (von_check) here = *j;
         von_job_send();
-        { const u32 i = n_sent++ % SENT; if (at > hi) hi = at; sent[i].at = start; sent[i].place = von_place(); sent[i].lo = lo & 0x1FFFFFFFu; sent[i].hi = hi & 0x1FFFFFFFu; }
+        note_sent(start, lo, hi);
         if (von_check) { von_muted = 1; lamps_all(&here, TO_QUEUE, 0); von_muted = 0; }
     } else { lamps_no[5]++; total = lamps_all(j, ram ? TO_RAM : plain ? TO_QUEUE : TO_FLUSH, 0); }
     if (!narrow) { u32 *const z = hw_sq_kept[((q >> 5) + 1) & 1]; z[4] = z[5] = z[6] = z[7] = 0; }
@@ -639,7 +781,187 @@ filled:
     sh4c.pc = sh4c.pr;
     return 1;
 }
+#ifdef PORT_HOTD2A
+int von_k_0c3100(void)       /* PND_QUADS=0: left to the translation */
+{
+    static int off = -1;
+    if (off < 0) { const char *e = getenv("PND_QUADS"); off = e && !atoi(e); }
+    if (off || !on()) return 0;
+    const u32 start = sh4c.r[4], q = sh4c.r[6], r8 = sh4c.r[8];
+    if (!SH4_RAM1(start - 8) || q >> 26 != 0xE0000000u >> 26 || (q & 31)) return 0;
+    const u32 qacr = *(const u32 *)GA(0xFF000038u) & 0x1C, ram = qacr == 0x0C;
+    if (qacr != (*(const u32 *)GA(0xFF00003Cu) & 0x1C) || !(ram || (qacr == 0x10 && !(q & 0x01800000u)))) return 0;
+    if ((s32)r8 > 0 && !SHINE_OK(r8)) return 0;
+    const u32 size = W(start - 8) >> 1, n = size / 68, at = start + 136 * n - 4;
+    if (n - 1 >= 4096 || size % 68 || !SH4_RAM1(at)) return 0;
+    const int plain = pvr_ta_plain() && !pvr_ta_raw_on(), later = !ram && (plain || von_check) && von_worker_on();
+    u32 lo = start, hi = at;
+    const char *const src = later ? hand_over(start, &lo, &hi) : P(start);
+    struct lamps here, *j = &here;
+    if (later) j = von_job();
+    j->src = src; j->kind = QUADS; j->at = start; j->q = q; j->n = n; j->ram = ram; j->near = 0; j->dark = (s32)r8 < 0; j->table = j->dark ? 0 : r8;
+    memcpy(j->m, sh4c.xf, 64); memcpy(j->light, sh4c.fr + 12, 16); memcpy(j->half, sh4c.fr + 8, 16);
+    u32 total = 4 * n;
+    if (later) {
+        if (von_check) here = *j;
+        von_job_send();
+        note_sent(start, lo, hi);
+        if (von_check) { von_muted = 1; lamps_all(&here, TO_QUEUE, 0); von_muted = 0; }
+    } else {
+        total = lamps_all(j, ram ? TO_RAM : plain ? TO_QUEUE : TO_FLUSH, 0);
+        const u32 b = at - 128;                  /* the last face: what the routine leaves in r0 to r2 */
+        sh4c.r[0] = quads_last ? (u32)((s32)(q + 32 * total - 8) >> 1) : b + 112;
+        sh4c.r[1] = quads_last ? W(b + 24) : 0xFFFFFFFFu; sh4c.r[2] = W(b + 28);
+    }
+    sh4c.r[4] = at; sh4c.r[5] += 32 * total; sh4c.r[6] = q + 32 * total; sh4c.r[9] = 0; sh4c.r[14] = q;
+    sh4_budget -= 20 + 90 * (int)n;
+    sh4c.pc = sh4c.pr;
+    return 1;
+}
+#endif
 static u32 lamps_run(const void *job) { return (((const struct lamps *)job)->kind >= STRIPS_CUT ? 1 : 2) * lamps_all(job, TO_CORE, 1); }
+#ifdef PORT_HOTD2A
+/* 0C0C2D60(r4 a model, r5 the view's list) (2026-12-30): goes through a model's objects: is it in sight, does it cross the near plane; the list's header, the strips' (with a colour of its own where
+   it has one), and each strip to its routine. All of the original's state is kept as it has it (its stack, the registers its routines take), so that at any odd place the
+   translation can go on from there: `go_on`. PND_WALK=0: left to the translation. An object: flags, 3 words of a header, centre and radius, +36 a byte (what light), +40 the
+   light's strength, +44 two colours, +76 its length, +80 its strips. Kinds -2 and -3 (bent on the spot) go to the translation */
+#define PUT(a, v) do { const u32 a_ = (a), v_ = (v); *(u32 *)P(a_) = v_; SH4_WLOG(a_, 4, v_); } while (0)
+#define FR ((float *)(void *)sh4c.fr)            /* (kept as words) */
+#define R sh4c.r
+void hw_sq_flush_interp(u32 a);
+extern u32 hw_sq_fresh[2];
+static inline float asf(u32 u) { float f; memcpy(&f, &u, 4); return f; }
+static inline void sq_put(u32 a, u32 v) { const u32 k = a >> 5 & 1, i = a >> 2 & 7; hw_sq_kept[k][i] = v; hw_sq_fresh[k] |= 1u << i; SH4_WLOG(a, 4, v); }
+static unsigned long walks, walks_left;
+int von_k_0c2d60(void)
+{
+    static int off = -1;
+    if (off < 0) { const char *e = getenv("PND_WALK"); off = e && !atoi(e); }
+    if (off || !on()) return 0;
+    const u32 sp0 = R[15], model = R[4], view = R[5], ret = sh4c.pr;
+    if (!SH4_RAM1(model) || !SH4_RAM1(view) || !SH4_RAM1(sp0 - 256) || !SH4_RAM1(W(0x0CA25BCCu))) return 0;
+    walks++;
+    u32 keep_r[7], keep_f[4];                    /* r8 to r14, fr12 to fr15 */
+    memcpy(keep_r, R + 8, 28); memcpy(keep_f, FR + 12, 16);
+    const float scale = asf(W(0x0CA24A68u)), inv = 1.0f / scale, big = scale < 0 ? -scale : scale;
+    for (u32 k = 0; k < 4; k++) PUT(sp0 - 4 - 4 * k, keep_f[3 - k]);
+    for (u32 k = 0; k < 7; k++) PUT(sp0 - 20 - 4 * k, keep_r[6 - k]);
+    PUT(sp0 - 48, ret);
+    const u32 sp = sp0 - 88, hdr = 0x0C9D4760u;
+    const float lim_a = asf(W(0x0C9C2B58u)), lim_b = asf(W(0x0C9C2B5Cu)), lim_c = asf(W(0x0C143E6Cu)), lim_d = asf(W(0x0C143E70u));
+    const float tint[4] = { 1.0f, asf(W(0x0C143B74u)), asf(W(0x0C143B78u)), asf(W(0x0C143B7Cu)) };
+    PUT(sp, 0x3F800000u); PUT(sp + 4, fbits(scale) & 0x7FFFFFFFu); PUT(0x0CA24A68u, 0x3F800000u);
+    PUT(sp + 8, fbits(lim_a)); PUT(sp + 16, fbits(lim_c)); PUT(sp + 12, fbits(lim_b)); PUT(sp + 20, fbits(lim_d));
+    PUT(sp + 24, fbits(tint[1])); PUT(sp + 28, fbits(tint[2])); PUT(sp + 32, fbits(tint[3])); PUT(sp + 36, hdr);
+    R[15] = sp;
+    FR[10] = asf(W(view)); FR[8] = asf(W(view + 4)); FR[9] = asf(W(view + 8)); R[12] = W(view + 12);
+    FR[14] = asf(W(view + 16)) * inv; FR[12] = asf(W(view + 20)) * inv; FR[13] = asf(W(view + 24)) * inv; R[13] = W(view + 28); R[7] = W(view + 32);
+    const u32 lists = W(0x0CA25BCCu);
+    R[10] = lists; R[11] = 0xFFFFFFFFu; FR[11] = 1.0f; FR[7] = 1.0f;
+    u32 o = model + 24, flags = W(o);            /* the object; its flags may be the last strip's end word */
+    for (;;) {
+        const float *const f = P(o);
+        const u32 slot = (flags >> 24 & 7) * 4, word1 = W(o + 4);
+        float t[4];
+        { const float p4[4] = { f[4], f[5], f[6], 1.0f }; if (SH4_FAST_V) pnd_ftrv_fast(sh4c.xf, p4, t); else sa_ftrv(sh4c.xf, p4, t); }
+        const float r = f[7] * big;
+        u32 place = W(lists + slot);
+        if (slot != R[11]) {
+            const u32 v = place >> 24;
+            *(u32 *)GA(0xFF000038u) = v; SH4_WLOG(0xFF000038u, 4, v); *(u32 *)GA(0xFF00003Cu) = v; SH4_WLOG(0xFF00003Cu, 4, v);
+        }
+        R[11] = slot;
+        u32 q = 0xE0000000u | (place & 0x03FFFFFFu);
+        const float near = asf(R[12]);
+        R[12] &= ~1u;
+        const float far_ = t[3] + r, b1 = far_ - r;
+        int see = 1;
+        if (far_ > near) { R[12] |= 1; if (b1 - r > near) see = 0; }
+        if (see) {
+            const float n = -r, x0 = lim_a * n, y0 = lim_b * n;
+            PUT(hdr + 12, W(o + 12)); PUT(hdr + 8, W(o + 8));
+            see = 0;
+            if (t[1] > x0 && t[2] > y0) {
+                const float x1 = lim_c * t[0] - x0;
+                PUT(hdr + 4, word1);
+                if (!(t[1] > x1)) { PUT(hdr, flags); see = !(t[2] > lim_d * t[0] - y0); }
+            }
+        }
+        const float *const c = f + 11;
+        u32 col[8];
+        if (!(flags & 16)) for (u32 k = 0; k < 8; k++) col[k] = fbits(c[k] * tint[k & 3]);
+        u32 s;
+        if (!see) {
+            s = o + 80 + W(o + 76);
+            sq_put(q, flags);
+            const u32 next = W(s);
+            if (!next) break;
+            if (!(flags & 16) && (flags & 32)) {
+                sq_put(q + 4, 0); sq_put(q + 8, 0); sq_put(q + 12, 0);
+                hw_sq_flush_interp(q);
+                for (u32 k = 8; k--; ) sq_put(q + 32 + 4 * k, col[k]);
+                hw_sq_flush_interp(q + 32);
+                place += 64; PUT(lists + slot, place);
+            }
+            o = s; flags = next;
+            continue;
+        }
+        const s32 kind = *(const signed char *)P(o + 36);
+        FR[15] = f[10];
+        if (!(flags & 16)) for (u32 k = 8; k--; ) sq_put(q + 32 + 4 * k, col[k]);
+        s = o + 80;
+        if (kind == -2 || kind == -3) {          /* the translation goes on, at 0C0C2F92 or 0C0C2FA8 */
+            walks_left++;
+            for (u32 k = 0; k < 8; k++) FR[k] = flags & 16 ? FR[k] : asf(col[k]);
+            R[0] = R[8] = (u32)kind; R[1] = 8; R[2] = o + (flags & 16 ? 44 : 76); R[3] = sp + 40; R[4] = s; R[5] = place; R[6] = q; R[9] = hdr;
+            FR[11] = flags & 16 ? 1.0f : tint[3]; sh4c.fpul = R[13]; sh4c.t = kind == -2;
+            sh4c.pc = kind == -2 ? 0x0C0C2F92u : 0x0C0C2FA8u;
+            return 1;
+        }
+        if (kind < 0) R[8] = 0, FR[15] = 1.0f;
+        else { R[8] = (u32)kind * 4; FR[15] *= asf(R[13]); if (kind > 8) R[8] = R[8] == 64 ? 36 : 40; }
+        s32 g;
+        while ((g = *(const s32 *)P(s)) > 0) {
+            const u32 way = (u32)g, h0 = (W(hdr) & ~2u) | (way & 64) >> 5, own = !(h0 & 16), mask = ~(3u << 27), isp = (W(hdr + 4) & mask) | (way & 3) << 27;
+            if (own) PUT(hdr, h0 | 16);
+            sq_put(q + 8, W(hdr + 8)); sq_put(q + 12, W(hdr + 12)); sq_put(q, h0); sq_put(q + 4, isp);
+            hw_sq_flush_interp(q); q += 32; place += 32;
+            if (own) { hw_sq_flush_interp(q); q += 32; place += 32; }
+            const u32 cut = R[12] & 1;
+            R[12] &= ~1u;
+            u32 at, back; int done;
+            R[4] = s + 4; R[5] = place; R[6] = q; R[9] = hdr + 16; R[0] = way; R[1] = way; R[2] = isp; R[3] = mask;
+            if (!cut) {
+                if (way & 8) at = 0x0C0C3AC0u, back = 0x0C0C3074u; else if (way & 4) at = 0x0C0C3100u, back = 0x0C0C306Cu; else at = 0x0C0C32A0u, back = 0x0C0C305Au;
+                sh4c.t = !(way & 4);
+            } else {
+                R[1] = 0; if (!(way & 64)) R[12]++;
+                if (way & 16) at = 0x0C0C33E0u, back = 0x0C0C30A8u; else at = 0x0C0C38C0u, back = 0x0C0C30B2u;
+                sh4c.t = !(way & 32);
+            }
+            sh4c.pr = back; sh4c.pc = at;
+            switch (at) {
+            case 0x0C0C3AC0u: done = von_k_040d60(); break;
+            case 0x0C0C3100u: done = von_k_0c3100(); break;
+            case 0x0C0C32A0u: done = von_k_01d6c0(); break;
+            case 0x0C0C33E0u: done = lamps_go(STRIPS_CUT); break;
+            default: done = lamps_go(THREES_CUT); break;
+            }
+            if (!done) { walks_left++; return 1; }          /* the translation's routine, and on in the translation's walk */
+            s = R[4]; place = R[5]; q = R[6];
+        }
+        PUT(lists + slot, place);
+        if (!g) break;
+        o = s; flags = (u32)g; R[8] = flags;
+    }
+    memcpy(R + 8, keep_r, 28); memcpy(FR + 12, keep_f, 16);
+    R[15] = sp0; R[0] = 0; sh4c.pr = ret; sh4c.pc = ret;
+    sh4_budget -= 200;
+    return 1;
+}
+#undef FR
+#undef R
+#endif
 /* 0C02C400 and its four sisters bend a model: r4 the model, r5 a corner's number, r6 what to write into all its places in the strips (a list of addresses, -1 at its end). One model
    is bent and drawn several times a picture: what the worker has yet to read of it goes out first. (Until 2026-12-30 it did not: corners a few pixels off in some pictures) */
 int von_done_at(uint32_t place);
@@ -662,7 +984,7 @@ static int bent(int both)
             const u32 i = (n_sent - 1 - k) % SENT;
             if (von_done_at(sent[i].place)) break;
             if (sent[i].lo < to + 0x20000u && sent[i].hi > from) {
-                if (n_near == NEAR) { von_wait_for(sent[near_[0]].place); n_near = 0; return 0; }
+                if (n_near == NEAR) { again_wait(near_[0]); n_near = 0; return 0; }
                 near_[n_near++] = i;
             }
         }
@@ -671,13 +993,13 @@ static int bent(int both)
     if (!n_near) return 0;
     if (von_done_at(sent[near_[0]].place)) { n_near = 0; return 0; }
     { static int wide = -1; if (wide < 0) { const char *e = getenv("PND_BENT_WIDE"); wide = e && atoi(e); }     /* (a test: the rule before) */
-      if (wide) { bent_waits++; von_wait_for(sent[near_[0]].place); n_near = 0; return 0; } }
+      if (wide) { bent_waits++; again_wait(near_[0]); n_near = 0; return 0; } }
     const u32 *l = P(list);
     for (u32 e = 0; e < 4096 && (!e || l[e] != 0xFFFFFFFFu); e++)
         for (u32 two = 0; two <= (u32)both; two++) {
             const u32 to = (l[e] + two * 0x82C0u) & 0x1FFFFFFFu;
             for (u32 k = 0; k < n_near; k++) if (to < sent[near_[k]].hi && to + 32 > sent[near_[k]].lo) {
-                bent_waits++; von_wait_for(sent[near_[k]].place);
+                bent_waits++; again_wait(near_[k]);
                 n_near = k;                              /* that one and all sent before it are done */
                 break;
             }
@@ -692,7 +1014,7 @@ void von_over(u32 lo, u32 hi)
     for (u32 k = 0; k < SENT && k < n_sent; k++) {
         const u32 i = (n_sent - 1 - k) % SENT;
         if (von_done_at(sent[i].place)) break;
-        if (sent[i].lo < hi && sent[i].hi > lo) { von_wait_for(sent[i].place); break; }
+        if (sent[i].lo < hi && sent[i].hi > lo) { again_wait(i); break; }
     }
 }
 /* 0C020688(which): bends a model of another kind in place (the zombies' and the worms' parts), once a call. Its model: the part's kind (112 bytes a part, the list at 0C2A0514), 16 bytes
@@ -722,9 +1044,15 @@ int von_k_020688(void)
     if (!n_sent || von_done_at(sent[(n_sent - 1) % SENT].place)) return 0;
     bend_all++;
     const u32 which = sh4c.r[4];
+#ifdef PORT_HOTD2A                               /* 0C08A7E0 */
+    const u32 list = W(0x0C68375Cu), part = list + which * 120;
+#define KIND_AT 0x0C3D47C8u
+#define KIND_SIZE 20
+#else
     const u32 list = W(0x0C2A0514u), part = list + which * 112;
 #define KIND_AT 0x0C27E6D4u
 #define KIND_SIZE 16
+#endif
     u32 model = 0, end = 0;
     if (!all && which < 256 && SH4_RAM1(list) && SH4_RAM1(part)) {
         const u32 kind = W(part);
@@ -736,7 +1064,7 @@ int von_k_020688(void)
     for (u32 k = 0; k < SENT && k < n_sent; k++) {       /* the last sent first */
         const u32 i = (n_sent - 1 - k) % SENT;
         if (von_done_at(sent[i].place)) break;
-        if (sent[i].lo < from + size && sent[i].hi > from) { bend_waits++; von_wait_for(sent[i].place); break; }
+        if (sent[i].lo < from + size && sent[i].hi > from) { bend_waits++; again_wait(i); break; }
     }
     return 0;
 }
@@ -863,7 +1191,7 @@ int von_k_049890(void)
     for (int i = 0; i < 4096 && SH4_RAM1(hi) && W(hi); i++) hi += 80 + W(hi + 76);
     for (u32 k = 0; k < SENT && k < n_sent; k++) {       /* the last sent first */
         const u32 i = (n_sent - 1 - k) % SENT;
-        if (sent[i].at - lo < hi - lo) { von_wait_for(sent[i].place); break; }
+        if (sent[i].at - lo < hi - lo) { again_wait(i); break; }
     }
     return 0;
 }
@@ -939,12 +1267,14 @@ void hotd_cheats(void)
 }
 /* "One Hit Kills: All": the bosses too. Each has a program of its own (boss0..5, in one place of memory) whose routine takes a shot's damage off its health (+118h, as every enemy's) and starts
    its end when nothing is left. At that routine's entry (hotd/port/tr.json), while it can be hit (+30h, bit 3), it keeps one point: any shot is then its last, and its end is the game's own */
+/* chapter 4's program, by its own table of stages (8/9, 7/9 of the health): the number von_sub_on is not known after a save state is loaded (2027-01-01) */
+static int strength(void) { const float *t = (const float *)(uintptr_t)0x0C4B0808u; return t[0] > 0.888f && t[0] < 0.889f && t[1] > 0.777f && t[1] < 0.778f && t[8] == 0; }
 static int boss_quarter(uint32_t foe);
 static int boss(uint32_t foe, uint32_t need)
 {
     static int say = -1; static unsigned long n; extern unsigned long port_frames; extern int von_sub_on;
     if (say < 0) say = getenv("HOTD_CHEATS_SAY") != 0;
-    if (von_sub_on == 4) return boss_quarter(foe);       /* (chapter 4's: below) */
+    if (strength()) return boss_quarter(foe);       /* (chapter 4's: below) */
     foe &= 0x1FFFFFFFu;
     if (!((getenv_cheats() & 4) || (aim_osd && aim_osd("onehit") == 2)) || foe < 0x0C010000u || foe > 0x0CFFE000u) return 0;
     int16_t *const h = (int16_t *)(uintptr_t)(foe + 0x118);
@@ -964,7 +1294,17 @@ static int boss_quarter(uint32_t foe)
     if (!((getenv_cheats() & 4) || (aim_osd && aim_osd("onehit") == 2)) || foe < 0x0C010000u || foe > 0x0CFFE000u) { who = 0; return 0; }
     int16_t *const h = (int16_t *)(uintptr_t)(foe + 0x118); const int whole = h[1], now = *h;
     if (who == foe && now < last && now > 1 && whole > 3) {
-        const int to = now - whole / 4; *h = (int16_t)(to < 1 ? 1 : to);
+        int to = now - whole / 4;
+        /* chapter 4's has nine stages, each to the next ninth of its health (its table 0C4B0808, the stage at +8 of the record 0C4B0EAC points at), and goes on by one at a time: a quarter passed
+           over two of them and it swung for ever (2027-01-01). So a hit ends the stage it is in and no more */
+        if (strength()) {
+            const uint32_t r = *(const uint32_t *)(uintptr_t)0x0C4B0EACu & 0x1FFFFFFFu;
+            const int stage = r >= 0x0C010000u && r < 0x0CFFE000u ? *(const uint8_t *)(uintptr_t)(r + 8) : 0;
+            const int end = (int)((float)whole * *(const float *)(uintptr_t)(0x0C4B0808u + 4u * (uint32_t)(stage & 15)));
+            to = end < now ? end : now;
+            if (say) fprintf(stderr, "boss: stage %d ends at %d\n", stage, end);
+        }
+        *h = (int16_t)(to < 1 ? 1 : to);
         if (say) fprintf(stderr, "boss: picture %lu, record %08X, health %d, hit to %d, now %d of %d\n", port_frames, foe, last, now, *h, whole);
     }
     who = foe, last = *h;
@@ -987,5 +1327,17 @@ int von_k_01944c(void)
     sh4c.r[0] = (uint32_t)health - sh4c.r[10];
     sh4c.pc = sh4c.pr;
     return 1;
+}
+#endif
+#ifdef PORT_HOTD2
+/* 0C029906 and 0C029958 (r4 a model's number): draw it. The size it was given just before (0C038E50, kept at 0C516BA8) is used up by the drawing, which puts 1 back; a model that is not loaded
+   (bit 15 of its entry's flags) is passed over and the size stayed, for whatever came next: often the whole scenery, whose walls near the eye then counted as tiny and out of sight (seen by the
+   user, 2027-01-01). Now it is put back here too, as the game does itself for number 0. HOTD_SIZE_STAYS=1: as the game has it */
+int von_k_model(void)
+{
+    static int stays = -1; if (stays < 0) stays = getenv("HOTD_SIZE_STAYS") != 0;
+    const u32 k = sh4c.r[4];
+    if (!stays && k && k < 0x4000 && !(*(const uint16_t *)(uintptr_t)(0x0C27E6D4u + 16 * k + 12) & 0x8000)) *(float *)(uintptr_t)0x0C516BA8u = 1.0f;
+    return 0;                                        /* the game's own code goes on */
 }
 #endif

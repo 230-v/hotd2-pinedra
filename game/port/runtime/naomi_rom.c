@@ -269,7 +269,13 @@ static void g1_dma(void)
     REG(0xA05F74F4u) = dst + len;                      /* SB_GDSTARD, SB_GDLEND: where the transfer stands */
     REG(0xA05F74F8u) = len;
     REG(0xA05F7418u) = 0;
+#ifdef PORT_HOTD2A
+    static int after = -1;                             /* NAOMI_DMA_US=N: its end after so many us (hw.c, hw_due_now) */
+    if (after < 0) after = getenv("NAOMI_DMA_US") ? atoi(getenv("NAOMI_DMA_US")) : 20;
+    hw_raise_later(14, (unsigned)after);
+#else
     hw_raise_later(14, 100);
+#endif
 }
 
 int naomi_mmio_read(uint32_t a, int size, uint32_t *v)

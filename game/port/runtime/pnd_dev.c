@@ -37,6 +37,7 @@
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
+int dc_card_flush(void) __attribute__((weak)); static void card_first(void) { if (dc_card_flush) dc_card_flush(); }      /* (Pinedra, local: dc_maple.c, the memory card to its file before the program ends) */
 
 const uint8_t pnd_packet_words[8] = { 1, 2, 4, 1, 1, 3, 9, 4 };
 
@@ -126,7 +127,7 @@ static void leave(void)
 {
     if (dev_on_leave)
         dev_on_leave();
-    _exit(EXIT_CORE_LOST);
+    card_first(); _exit(EXIT_CORE_LOST);
 }
 
 /* The core is gone, or another program has opened it. Until 0.5.18 the program was ended on the
@@ -156,7 +157,7 @@ static void *leave_watch(void *arg)
 {
     usleep((useconds_t)(intptr_t)arg * 1000);
     fprintf(stderr, "pinedra: the program did not end by itself: ended\n");
-    _exit(EXIT_CORE_LOST);
+    card_first(); _exit(EXIT_CORE_LOST);
     return NULL;
 }
 
@@ -166,7 +167,7 @@ __attribute__((destructor)) static void leave_status(void)
 {
     if (atomic_load(&core_gone)) {
         fflush(NULL);
-        _exit(EXIT_CORE_LOST);
+        card_first(); _exit(EXIT_CORE_LOST);
     }
 }
 
@@ -227,7 +228,7 @@ static void core_gone_now(pnd_dev *d, const char *what)
     int made = pthread_create(&t, &at, leave_watch, (void *)(intptr_t)ms) == 0;
     pthread_sigmask(SIG_SETMASK, &old, NULL);
     if (!made)
-        _exit(EXIT_CORE_LOST);
+        card_first(); _exit(EXIT_CORE_LOST);
     int tid = atomic_load(&d->open_tid);
     if (!tid || syscall(SYS_tgkill, getpid(), tid, SIGTERM) != 0)
         kill(getpid(), SIGTERM);
@@ -970,7 +971,7 @@ static void pin_to_core(pthread_t th, int core)
         return;
     cpu_set_t set;
     CPU_ZERO(&set);
-    { extern int pnd_core(int role); CPU_SET(pnd_core(core), &set); }        /* (Virtual-On: PND_SWAP_CORES) */
+    { extern int pnd_core(int role); CPU_SET(pnd_core(core), &set); }        /* (PND_SWAP_CORES) */
     pthread_setaffinity_np(th, sizeof set, &set);
 }
 

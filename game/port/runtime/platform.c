@@ -92,7 +92,7 @@ static uint32_t port_keys_held(unsigned long frame);
 #define KEY_BRAKE (1u << 20)
 #endif
 
-/* Virtual-On (2026-12-27): both sticks' dead zone, for all that reads them below. A stick within DEAD of its middle (of 127;
+/* (2026-12-27) both sticks' dead zone, for all that reads them below. A stick within DEAD of its middle (of 127;
    a DualSense at rest reads about 3, -6) is at 0 exactly. PORT_STICKS=LX,LY,RX,RY: these values in the sticks' place (a test) */
 #define DEAD 24
 static void stick(SDL_Gamepad *g, int right, int *x, int *y)
@@ -314,6 +314,26 @@ static void read_controller(void)
         if (k[SDL_SCANCODE_S] || (on & PDD_DGT_TB)) v2 |= VO_TRIGGER;
         if (k[SDL_SCANCODE_Q]) v1 |= VO_TURBO;
         if (k[SDL_SCANCODE_W]) v2 |= VO_TURBO;
+#ifdef PORT_HOTD2A
+        /* two guns: the aiming layer (aim.c: pad, mouse, light gun) for each player; the trigger is the first button, the second is on while the gun looks away from the screen */
+        {
+            extern void naomi_gun(int player, int x, int y, int off);
+            unsigned v[2] = { 0, 0 };
+            b &= NAOMI_IN_SERVICE | NAOMI_IN_TEST | NAOMI_IN_COIN;
+            if (!(on & KEY_COIN)) b &= ~NAOMI_IN_COIN;
+            if (on & PDD_DGT_TY) b = (b & ~NAOMI_IN_SERVICE) | NAOMI_IN_COIN;      /* Y a coin (X and B reload) */
+            for (int i = 0; i < 2; i++) {
+                uint32_t held = i ? 0 : on & 0xFFFFu;
+                int there = !i, lt = i ? 0 : l, rt = i ? 0 : r;
+                struct aim_out o;
+                aim_pad(i, &there, &held, i ? x2 : x, i ? y2 : y, &lt, &rt, &o);
+                naomi_gun(i, o.x, o.y, o.off);
+                if (held & AIM_START) v[i] |= 0x8000u;
+                if (held & AIM_A) v[i] |= 0x0200u | (o.off ? 0x0100u : 0);
+            }
+            v1 = v[0], v2 = v[1];
+        }
+#endif
         naomi_inputs((int)v1, (int)v2, 0, b);
     }
 #endif
@@ -436,7 +456,7 @@ static int SDLCALL sound_thread(void *arg)
         static int turn;
         if (!turn) {
             const char *e = getenv("PND_SOUND_TURN");
-#if defined(PORT_HOTD2)
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
             turn = e ? atoi(e) : 64;
 #else
             turn = e ? atoi(e) : 256;
@@ -474,11 +494,15 @@ static int SDLCALL sound_thread(void *arg)
         uint64_t due = start + made * 1000000000ull / 44100;
         uint64_t now = SDL_GetTicksNS();
 #ifdef __arm__
-        {   /* Virtual-On (2026-12-28): the sound's place against the vertices' worker. Over it, the worker was held up while the game stood
+        {   /* (2026-12-28) the sound's place against the vertices' worker. Over it, the worker was held up while the game stood
                waiting (machine select 34 fps, 60 without); under it, the sound made up its arrears in long turns (39 fps). So the same rank, each to
                the end of its turn, and over the worker only while less than PND_SOUND_LOW ms (12; 0: never) are in hand, to 5 ms more */
             static int low = -1, over = -1;
             if (low < 0) { const char *e = getenv("PND_SOUND_LOW"), *g = getenv("PND_GAME_RT"); low = e ? atoi(e) : 12; if (!g || atoi(g) < WORKER_PRIORITY + 2) low = 0; }
+            {   /* PND_SHARE=1 (von_worker.c lend): on the game's core too, where the game leaves it (its rank is the higher) */
+                static int both; extern int von_share(void) __attribute__((weak));
+                if (!both) { both = 1; if (von_share && von_share()) { cpu_set_t c; CPU_ZERO(&c); CPU_SET(0, &c); CPU_SET(1, &c); pthread_setaffinity_np(pthread_self(), sizeof c, &c); } }
+            }
             const int64_t hand = ((int64_t)(due - now)) / 1000000;
             const int want = hand < low ? 1 : hand > low + 5 ? 0 : over;
             if (low && want >= 0 && want != over) {
@@ -489,7 +513,7 @@ static int SDLCALL sound_thread(void *arg)
         }
 #endif
         if (due > now + 50000000ull) {
-            /* Virtual-On (2026-12-27): PND_HOLD=N: the second core is kept N % of the time that is left over, with an
+            /* (2026-12-27) PND_HOLD=N: the second core is kept N % of the time that is left over, with an
                empty loop, in turns of 2 ms (pnd_hold) */
             extern void pnd_hold(uint64_t until);
             { extern void pnd_ev(int what, int arg); pnd_ev(21, 0); }
@@ -670,6 +694,9 @@ static void prof_sig(int sig, siginfo_t *si, void *ctx)
                             (pnd_work_waiting() ? 0x40000000u : 0);
         /* Pinedra (local, ct_speed13.py): the interrupted code's link register (inside the C library's system call
            stub: the function that made the call) */
+#ifdef PORT_HOTD2A                               /* the program's own place: its pr (sh4_core.h struct sh4_regs) */
+        { extern uint32_t sh4c[] __attribute__((weak)); if (sh4c) port_fault_target = sh4c[24]; }
+#endif
         prof_buf[n].target = port_fault_target, prof_buf[n].lr = (uint32_t)((ucontext_t *)ctx)->uc_mcontext.arm_lr;
         { extern volatile int pnd_ev_last; if (pnd_ev_last) prof_buf[n].lr = (uint32_t)pnd_ev_last; }      /* with PND_EVLOG: the last event; 256: past the last list, before the next picture */
     }
@@ -697,7 +724,7 @@ static void prof_start(void)
     sa.sa_flags = SA_SIGINFO | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGPROF, &sa, 0);
-    /* Virtual-On (2026-12-27): PND_PROF_GAME=1: the game thread's own CPU time only (the process's timer hardly ever hit it
+    /* (2026-12-27) PND_PROF_GAME=1: the game thread's own CPU time only (the process's timer hardly ever hit it
        with the worker awake on the other core) */
     if (getenv("PND_PROF_GAME")) {
         struct sigevent ev;

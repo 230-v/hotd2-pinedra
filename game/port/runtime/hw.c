@@ -45,7 +45,7 @@ static int hw_debug;
    flip (PND_WORK): each one is a system call on this processor */
 int pnd_work_waiting(void);
 static unsigned long pnd_clock_n[2][1024];
-/* (Virtual-On) while a translated call is compared with the interpreter (sh4_tr.c), the clock the game's thread sees is one of
+/* while a translated call is compared with the interpreter (sh4_tr.c), the clock the game's thread sees is one of
    its own, a microsecond a look: both runs then see the same times. 0: the real one */
 __thread uint64_t hw_check_ns;
 static uint64_t now_ns_at(int line)
@@ -157,6 +157,32 @@ void hw_due_now(void)
     const uint64_t t = now_ns();
     for (int i = 0; i < ndue;)
         if ((due[i].bit == 19 || due[i].bit == 14) && due[i].at <= t) { hw_raise(due[i].bit); due[i] = due[--ndue]; }
+        else i++;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    tick_busy = 0;
+}
+#elif defined(PORT_HOTD2A)
+/* 2026-12-30, arcade House of the Dead 2: the same for the ROM board's DMA (bit 14). Its streets come in while its films run, 4 KB at a time, each waited for: 430 to 800 us from one
+   to the next, 8 of them the copying, so that a load of picture 7 on the PC came at picture 176 and the burning car stood before a black background. PND_DUE_SAFE=0: as before.
+   And the end of the lists' own (bit 19): the game heard of it up to 4 ms late, after the V-blank it had made in time, and waited for the next one: 799 of 1,027 late pictures in chapter 1.
+   PND_DUE_LISTS=0: that one as before */
+void hw_due_now(void)
+{
+    static int on = -1; static uint32_t which;
+    if (!ndue || in_interrupt || tick_busy) return;
+    if (on < 0) {
+        const char *l = getenv("PND_DUE_LISTS");
+        on = !(getenv("PND_DUE_SAFE") && atoi(getenv("PND_DUE_SAFE")) == 0); which = 1u << 14 | (l && !atoi(l) ? 0 : 1u << 19);
+    }
+    if (!on) return;
+    uint32_t have = 0;
+    for (int i = 0; i < ndue; i++) have |= which >> due[i].bit & 1;
+    if (!have) return;
+    tick_busy = 1;
+    __atomic_signal_fence(__ATOMIC_SEQ_CST);
+    const uint64_t t = now_ns();
+    for (int i = 0; i < ndue;)
+        if ((which >> due[i].bit & 1) && due[i].at <= t) { hw_raise(due[i].bit); due[i] = due[--ndue]; }
         else i++;
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
     tick_busy = 0;
@@ -575,7 +601,7 @@ void hw_sq_flush_real(uint32_t a)
     hw_sq_flush(a);
     sq_from_interp = 0;
 }
-/* Virtual-On (2026-12-27): no C of the game's stores into the queues' area here, only the interpreter and translated code
+/* (2026-12-27) no C of the game's stores into the queues' area here, only the interpreter and translated code
    (hw_sq_store and its like), so the queue's words are hw_sq_kept's and the area needs no markers (they were a write to
    32 bytes of a 64 MB area a vertex) */
 void pvr_ta_write32(const uint32_t *w);
@@ -719,11 +745,11 @@ void hw_sq_flush(uint32_t a)
 void pnd_models_wait(void);              /* Pinedra (local, ct_models.py): the worker's strips in their places first */
 static void ch2_dma(void)
 {
-    /* (Virtual-On: no wait for the worker, its queue keeps the order: von_worker.c) */
+    /* (no wait for the worker, its queue keeps the order: von_worker.c) */
     uint32_t src = REG(0xFFA00020u), dst = REG(0xA05F6800u), len = REG(0xA05F6804u);
     { extern void pnd_ev(int what, int arg); pnd_ev(4, (int)(len >> 10)); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
 
-#if defined(PORT_HOTD2)      /* the worker writes into the lists kept in memory (day_kernel.c TO_RAM) */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)      /* the worker writes into the lists kept in memory (day_kernel.c TO_RAM) */
     { extern int von_ram_jobs __attribute__((weak)); if (&von_ram_jobs && von_ram_jobs) pnd_models_wait(), von_ram_jobs = 0; }
 #endif
     void *s = ram_ptr(src);
@@ -744,7 +770,7 @@ static void ch2_dma(void)
 /* the PowerVR DMA: PDSTAP the PowerVR side, PDSTAR the system side, PDLEN, PDDIR 0 to the PowerVR */
 static void pvr_dma(void)
 {
-    /* (Virtual-On: no wait for the worker, its queue keeps the order: von_worker.c) */
+    /* (no wait for the worker, its queue keeps the order: von_worker.c) */
     uint32_t pa = REG(0xA05F7C00u), sa = REG(0xA05F7C04u), len = REG(0xA05F7C08u), dir = REG(0xA05F7C0Cu);
     { extern void pnd_ev(int what, int arg); pnd_ev(6, (int)(len >> 10)); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
 

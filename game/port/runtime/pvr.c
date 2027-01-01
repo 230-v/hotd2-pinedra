@@ -73,6 +73,19 @@ static void vram_scan(void)
     n++;
     if (c) { bad++; extern unsigned long port_frames; fprintf(stderr, "vram_scan: frame %lu: %u bytes stored by the CPU itself, %06X-%06X (%lu of %lu renders)\n", port_frames, c, lo, hi, bad, n); }
 }
+#ifdef PORT_HOTD2A
+/* (2026-12-30) the program's own stores into texture memory (sh4.c wr_other), told to the smaller copies (von_mips.c) by the kilobyte: when one is begun and when it is left, and the last at the
+   next list init. The copies' own look, 16 words of 64 a picture, left an old one on the screen for up to four pictures at a scene's start. ~0u: none begun */
+static uint32_t stored_at = ~0u;
+void pvr_vram_stored(uint32_t a)
+{
+    const uint32_t k = a == ~0u ? ~0u : (a & VRAM_MASK) >> 10;
+    if (k == stored_at) return;
+    if (stored_at != ~0u) von_mips_wrote(stored_at << 10, 1024);
+    stored_at = k;
+    if (k != ~0u) von_mips_wrote(k << 10, 1024);
+}
+#endif
 void pnd_vr2_settle(void);
 void pvr_vram_write(uint32_t addr, const void *src, uint32_t n, int path32)
 {
@@ -91,6 +104,9 @@ void pvr_vram_write(uint32_t addr, const void *src, uint32_t n, int path32)
         von_mips_wrote(addr, n);           /* (again: a copy begun meanwhile) */
         return;
     }
+#ifdef PORT_HOTD2A
+    if (n) von_mips_wrote(map32(addr) & ~7u, 2 * n + 8 > VRAM_MASK + 1 - (map32(addr) & ~7u) ? VRAM_MASK + 1 - (map32(addr) & ~7u) : 2 * n + 8);      /* before, too: a lent piece is put back first */
+#endif
     const uint8_t *s = src;
     for (uint32_t i = 0; i + 4 <= n; i += 4) {
         uint32_t a = (addr + i) & VRAM_MASK;
@@ -1072,9 +1088,27 @@ unsigned long pvr_joined;
 extern unsigned long port_frames;
 void pvr_ta_list_init(void)
 {
+#ifdef PORT_HOTD2A
+    /* (2026-12-30) where the core takes long Kamui gives a picture up in the middle of its first list, begins the lists anew and sends only what is left: 11,070 parameters
+       thrown away and a picture of the other 6,223, the walls gone and the town behind them in sight ("the backgrounds have graphical corruption"). The same picture goes on then */
+    if (cur && pvr_state_begun && !pvr_list_ended_ && !getenv("PND_NO_JOIN")) {
+        extern uint32_t pnd_vr2_begun(void);
+        if (pnd_vr2_begun() > 4096u) {
+            if (pvr_joined++ < 5) fprintf(stderr, "pvr: frame %lu: the lists begun anew after %u bytes: joined\n", port_frames, pnd_vr2_begun());
+            cur->key = REG(PVR + 0x124) & VRAM_MASK, cur->isp = REG(PVR + 0x128) & VRAM_MASK, cur->frame = ++ta_inits;
+            memset(&ta, 0, sizeof ta);
+            ta.list = -1;
+            REG(PVR + 0x138) = REG(PVR + 0x128);
+            return;
+        }
+    }
+#endif
     pvr_list_ended_ = 0;
     pvr_state_begun = 1;
     { extern void pnd_ev(int what, int arg); pnd_ev(2, 0); }     /* Pinedra (local, ct_speed13.py, PND_EVLOG) */
+#ifdef PORT_HOTD2A
+    pvr_vram_stored(~0u);
+#endif
     pnd_models_frame();
     uint32_t key = REG(PVR + 0x124) & VRAM_MASK;   /* TA_ISP_BASE: where the TA puts this frame's polygons */
     struct tabuf *b = 0;
@@ -1238,6 +1272,9 @@ static void render_to_texture(uint32_t addr)
 
 void pvr_start_render(void)
 {
+#ifdef PORT_HOTD2A
+    { extern void hotd_cheats(void) __attribute__((weak)); if (hotd_cheats) hotd_cheats(); }
+#endif
 #ifdef PORT_DC
     { extern unsigned long render_vsync, port_vsyncs; render_vsync = port_vsyncs; }      /* (hw.c, hw_due_now) */
     { extern void von_test_hooks(void); von_test_hooks(); }

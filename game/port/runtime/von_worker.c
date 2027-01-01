@@ -1,4 +1,4 @@
-/* von_worker.c (Virtual-On, 2026-12-27): the graphics core's words by way of the second core.
+/* von_worker.c (2026-12-27): the graphics core's words by way of the second core.
 
    All that goes to the core's tile accelerator area (pnd_vr2.c) goes through one queue, in the game's order: words as they
    are (headers, sprites, clipped parts), and parts of models as jobs (von_kernel.c: the points' and the strips' inputs),
@@ -224,7 +224,7 @@ static int start(void)
     { extern int pnd_core(int role); stay = pnd_core(1) == 1; }
     if ((e = getenv("VON_WORKER_STAY"))) stay = atoi(e) != 0;
     late = getenv("VON_WORKER_LATE") != 0;
-#if defined(PORT_HOTD2)
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
     ring = 256;
 #endif
     if ((e = getenv("VON_SLOTS")) && atoi(e) >= 16 && atoi(e) <= (int)SLOTS && !(atoi(e) & (atoi(e) - 1))) ring = (uint32_t)atoi(e);
@@ -310,11 +310,20 @@ void von_job_send(void) { open_slot->job = 1; n_jobs++; publish(); }
 /* another game's (day_kernel.c): the place in the queue after the last entry sent, and a wait until all before such a place is worked out */
 uint32_t von_place(void) { return head.v; }
 int von_done_at(uint32_t place) { return (int32_t)(__atomic_load_n(&done.v, __ATOMIC_ACQUIRE) - place) >= 0; }
+/* PND_SHARE=1 (2026-12-30): the game waits for the worker, and the sound, which has the worker's core, is what the worker waits for: after PND_SHARE_US (120) the game sleeps in small
+   pieces, and the sound may come over to its core (platform.c lets it) */
+int von_share(void) { static int on_ = -1; if (on_ < 0) { const char *e = getenv("PND_SHARE"); on_ = e && atoi(e) > 0; } return on_; }
+static void lend(uint64_t since)
+{
+    static int us; if (!us) { const char *e = getenv("PND_SHARE_US"); us = e && atoi(e) > 0 ? atoi(e) : 120; }
+    if (!von_share() || now_us() - since < (uint64_t)us) { relax(); return; }
+    struct timespec t = { 0, 40000 }; nanosleep(&t, 0);
+}
 void von_wait_for(uint32_t place)
 {
     if ((int32_t)(__atomic_load_n(&done.v, __ATOMIC_ACQUIRE) - place) >= 0) return;
     const uint64_t t = now_us();
-    while ((int32_t)(__atomic_load_n(&done.v, __ATOMIC_ACQUIRE) - place) < 0) relax();
+    while ((int32_t)(__atomic_load_n(&done.v, __ATOMIC_ACQUIRE) - place) < 0) lend(t);
     us_wait += now_us() - t, n_waits++;
 }
 
@@ -325,7 +334,7 @@ void pnd_models_wait(void)
     if (open_slot && open_slot->raw_n) publish();
     if (__atomic_load_n(&out.v, __ATOMIC_ACQUIRE) != head.v) {
         const uint64_t t = now_us();
-        while (__atomic_load_n(&out.v, __ATOMIC_ACQUIRE) != head.v) relax();
+        while (__atomic_load_n(&out.v, __ATOMIC_ACQUIRE) != head.v) lend(t);
         us_wait += now_us() - t, n_waits++;
         { extern void pnd_ev(int what, int arg); pnd_ev(16, (int)(now_us() - t)); }
     }

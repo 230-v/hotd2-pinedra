@@ -1,4 +1,4 @@
-/* von_stutter.c (Virtual-On, 2026-12-28): stutter.log beside the program: each second in which frames came late, with what was late (the game's
+/* von_stutter.c (2026-12-28): stutter.log beside the program: each second in which frames came late, with what was late (the game's
    own work, the graphics core, something else) and who had the processors meanwhile. On the MiSTer only; the run before is stutter.old.
    A thread of low priority on the worker's core reads /proc once a second; the game thread only counts (pnd_speed.c, acct_frame).
    VON_STUTTER=0: off */

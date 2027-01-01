@@ -18,8 +18,11 @@
 #define SH4_TR_H
 #include "sh4_core.h"
 
-#define SH4_PERIOD 1024                          /* instructions between two safe points (Virtual-On: 256 in the interpreter's loop; a check cost some 200 of the ARM's instructions) */
-extern int sh4_budget, sh4_tr_on, sh4_tr_strict;
+#define SH4_PERIOD 1024                          /* instructions between two safe points (256 in the interpreter's loop; a check cost some 200 of the ARM's instructions) */
+#ifndef SH4_JIT
+extern int sh4_budget;
+#endif
+extern int sh4_tr_on, sh4_tr_strict;
 extern unsigned long long sh4_tr_entered, sh4_tr_stepped;
 void sh4_tr_misses_write(void);
 void sh4_safe_point(void);                       /* sh4.c: sh4c.pc must say where */
@@ -49,7 +52,7 @@ extern const sh4_tr_fn sh4_tr_fns[];
 #define SH4_TR_IDX 0x1FFFu
 #define SH4_TR_ENTRY 0x8000u
 #define SH4_TR_CKPT 0x4000u
-/* Virtual-On: besides the resident program, one of five code blocks lies at SH4_OV_LO (game.h GAME_BLOCK_AT). Each is an
+/* another game: besides the resident program, one of five code blocks lies at SH4_OV_LO (game.h GAME_BLOCK_AT). Each is an
    image translated on its own; sh4_ov_map, _fns and _n are those of the one in RAM now (_n 0: none, or not one of ours:
    interpreted). von_blocks.c changes them when the game's loader has run */
 #ifdef GAME_BLOCK_AT
@@ -57,6 +60,20 @@ extern const sh4_tr_fn sh4_tr_fns[];
 #else
 #define SH4_OV_LO 0xFFFFFFF0u                    /* a game without code blocks (another game) */
 #endif
+#ifdef SH4_JIT                                   /* made while the game runs (sh4_jit.c) */
+struct sh4_jit_regs { struct sh4_regs g; int budget; u32 *tab, *tabs[2]; u32 tmp[6]; float vec[8]; };
+extern struct sh4_jit_regs sh4_jitc;             /* (sh4c is its beginning) */
+#define sh4_budget sh4_jitc.budget
+extern int sh4_ov_id;
+const char *sh4_ov_name(int id);
+int sh4_ov_at(u32 pc);
+void *sh4_jit_at(u32 pc);
+void sh4_jit_enter(void *f);
+void sh4_jit_gone(void);
+void sh4_jit_sub_gone(void);                     /* (GAME_SUB_AT) */
+static inline sh4_tr_fn sh4_tr_at(u32 pc) { return (sh4_tr_fn)(uintptr_t)sh4_jit_at(pc); }
+static inline int sh4_tr_ckpt(u32 pc) { (void)pc; return 1; }
+#else
 extern const uint16_t *sh4_ov_map;
 extern const sh4_tr_fn *sh4_ov_fns;
 extern u32 sh4_ov_n;
@@ -77,6 +94,7 @@ static inline sh4_tr_fn sh4_tr_fn_of(u32 pc, unsigned w)
 static inline sh4_tr_fn sh4_tr_at(u32 pc) { unsigned w = sh4_tr_word(pc); return (w & SH4_TR_IDX) ? sh4_tr_fn_of(pc, w) : 0; }
 static inline sh4_tr_fn sh4_tr_entry(u32 pc) { unsigned w = sh4_tr_word(pc); return (w & SH4_TR_ENTRY) ? sh4_tr_fn_of(pc, w) : 0; }
 static inline int sh4_tr_ckpt(u32 pc) { return (sh4_tr_word(pc) & SH4_TR_CKPT) != 0; }
+#endif
 int sh4_tr_verify(void);                         /* the code in RAM is the code that was translated (sh4_tr_gen.c) */
 /* a byte for every address of the range: 1 where the port's table has host C that go() calls (sh4.c fills it from the
    table when the first code is run; all 1 with SH4_TRACE, whose lines go() prints). A call or jump to an address with 0
@@ -93,7 +111,11 @@ int sh4_tr_check_run(u32 entry);
 #else
 #define TR_ENTRY_CHECK(PC) ((void)0)
 #endif
+#ifdef SH4_JIT
+#define sh4_tr_enter(f) sh4_jit_enter((void *)(uintptr_t)(f))
+#else
 #define sh4_tr_enter(f) (f)()
+#endif
 
 /* --- what the translated functions are written in -------------------------------------------------------------------- */
 #if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 15)

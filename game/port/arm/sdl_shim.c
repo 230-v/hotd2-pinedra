@@ -121,7 +121,7 @@ static int key_of(uint32_t p)
     case 0x1C: return SDL_SCANCODE_A;
     case 0x1B: return SDL_SCANCODE_S;
     case 0x2E: return SDL_SCANCODE_5;
-    case 0x43: return SDL_SCANCODE_I;            /* Virtual-On's right stick and turbo buttons */
+    case 0x43: return SDL_SCANCODE_I;            /* another game's right stick and turbo buttons */
     case 0x3B: return SDL_SCANCODE_J;
     case 0x42: return SDL_SCANCODE_K;
     case 0x4B: return SDL_SCANCODE_L;
@@ -394,7 +394,7 @@ bool SDL_PutAudioStreamData(SDL_AudioStream *s, const void *b, int n)
                and empty in a third of the readings, 59 ms from the moment the running game's thread was given this
                with chrt). */
             const char *srt = getenv("PND_SOUND_RT");
-            int prio = srt ? atoi(srt) : 2;     /* (Virtual-On: over the vertices' worker, von_worker.c) */
+            int prio = srt ? atoi(srt) : 2;     /* (over the vertices' worker, von_worker.c) */
             if (prio >= atoi(rt))
                 prio = atoi(rt) - 1;
             if (prio > 0) {

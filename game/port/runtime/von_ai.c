@@ -1,4 +1,4 @@
-/* von_ai.c (Virtual-On, 2026-12-28): VON_AI=N: from frame N on a player who looks: it reads both machines' records in RAM, turns to
+/* von_ai.c (2026-12-28): VON_AI=N: from frame N on a player who looks: it reads both machines' records in RAM, turns to
    the opponent, dodges sideways and shoots when lined up. Only presses sticks and buttons, changes nothing in the game.
    VON_AI_P=a,b,c,...: its numbers (P[] below), to compare them. Prints a line at each round's end.
    The records (player's at 0C1A6214, the opponent's 1174h on): +28 heading (16 bits, 0 is +z, 4000h -x), +38 x, +40 z, +70 energy (high

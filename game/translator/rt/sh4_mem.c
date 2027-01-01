@@ -1,4 +1,4 @@
-/* sh4_mem.c (Virtual-On, 2026-12-27): the way of an address that is not RAM's, for the translated units with SH4_ASM_MEM
+/* sh4_mem.c (2026-12-27): the way of an address that is not RAM's, for the translated units with SH4_ASM_MEM
    (sh4_core.h sh4_ard, sh4_awr): entered with the address in r0 and a store's words in r1, r2; every register but r0, ip
    and lr is kept; back with the address the instruction in line is to use */
 #include "sh4_core.h"

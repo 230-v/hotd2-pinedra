@@ -1,4 +1,4 @@
-/* von_clip.h (Virtual-On, 2026-12-28): the tile accelerator's user clip, which SPEC VR2 leaves out (SPEC_VR2 section 7).
+/* von_clip.h (2026-12-28): the tile accelerator's user clip, which SPEC VR2 leaves out (SPEC_VR2 section 7).
 
    Two players share the screen: each view's polygons carry a window of tiles (parameter type 1, then PCW bits 17-16 = 2, "inside only").
    The core draws them everywhere, so one view lay over the other. Here the polygons are cut at the window's sides on their way to the core:

@@ -1,7 +1,28 @@
-/* game.h: the addresses of Virtual-On Oratorio Tangram 5.66 (NAOMI, vonot) that the runtime needs */
+/* game.h: the addresses of another game that the runtime needs */
 #ifndef GAME_H
 #define GAME_H
-#if defined(PORT_HOTD2)     /* Dreamcast The House of the Dead 2, US 1.001 (hotd/) */
+#ifdef PORT_HOTD2A    /* arcade The House of the Dead 2, USA (NAOMI, hotd2; hotdarc/) */
+#define GAME_START      0u
+#define GAME_INITSCT    0u
+#define GAME_INITLIBH   0u
+#define GAME_MAIN       0u
+#define GAME_ERRNO      0u
+#define GAME_INTEVT_COPY       0x8C000618u   /* the BIOS's exception code's copy, as for the other NAOMI games (not checked with this game's own BIOS) */
+#define GAME_NL_LIST_PTRS      0u
+#define GAME_MAIN_MODE         0u
+#define GAME_SUB_MODE          0u
+/* its wait for the V-blank: steps of the background unpacking (0C0686D2), as in the Dreamcast version; a wait only while there is nothing to unpack */
+#define GAME_WAIT_LO           0x0C0A3BE4u
+#define GAME_WAIT_HI           0x0C0A3BECu
+#define GAME_WAIT_CALLBACK     0x0C0686CEu
+#define GAME_WAIT_CALLBACK_N   0xCu
+#define GAME_WAIT_IF           (*(volatile unsigned char *)0x0C3CEF58u == 0)
+/* ... and the entries of the two it calls each time round: the translator inside the program (sh4_jit.c) has its safe points at entries and loops' heads, not at every 256th
+   instruction, and was never seen in the lines above: no sleep in the wait at all (2027-01-01: chapter 3's street 38 a second, 47 before) */
+#define GAME_WAIT_ALSO(at)     ((at) == 0x0C0A3A3Cu || (at) == 0x0C0A3C46u || (at) == 0x0C0A3BCCu)
+#define PORT_CIPHER_KEY        0x0FFFFFFFu   /* its ROM board has no 315-5881 */
+#define GAME_HUD_TEX           0x900000u     /* 800000-927FFF stays empty in the attract mode and all six chapters (PND_VRAM_SCAN, 2026-12-31) */
+#elif defined(PORT_HOTD2)     /* Dreamcast The House of the Dead 2, US 1.001 (hotd/) */
 #define GAME_START      0u
 #define GAME_INITSCT    0u
 #define GAME_INITLIBH   0u
@@ -31,7 +52,8 @@
 #define GAME_BLOCK_LOADED      0x0C42E180u
 #define GAME_SUB_AT            0x0C4AC0C0u   /* beside prg0: one of the disc's six programs for the bosses (the first AFS after PRG.AFS), read there from the disc */
 #define GAME_SUB_END           0x0C4B4000u
-#elif defined(PORT_DC)   /* the Dreamcast version, T13004N 1.000 (dcvo/) */
+#define GAME_SUB_NAME          "boss"        /* how their names begin (the built-in translator's list, von_blocks.c) */
+#elif defined(PORT_DC)   /* the Dreamcast version, T13004N 1.000 */
 #define GAME_START      0u
 #define GAME_INITSCT    0u
 #define GAME_INITLIBH   0u

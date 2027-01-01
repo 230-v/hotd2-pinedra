@@ -1,6 +1,6 @@
 #!/bin/bash
 # The House of the Dead 2, the Dreamcast version, for the MiSTer, from the Scripts menu. It plays your own disc image: the .gdi and its tracks in
-# games/hotd2/disc. Its memory card is games/hotd2/save/vmu.bin. To remove it: delete this file and the folder games/hotd2.
+# games/hotd2/disc. Its memory card is saves/Dreamcast/House of the Dead 2.bin. To remove it: delete this file and the folder games/hotd2.
 FAT=/media/fat; D=$FAT/games/hotd2
 stop() { echo; echo "$*"; sleep 12; exit 1; }
 [ -f "$D/run.sh" ] && [ -f "$D/hotd2.mister" ] && [ -f "$D/House of the Dead 2.mgl" ] || stop "The game's program is missing from games/hotd2."

@@ -2,8 +2,8 @@
 """entries.py [--dc|--day] MISSES...: the addresses a run handed over at (SH4_TR_MISSES, with the block), added to tr/<image>.ent for sh4tr.py --entries"""
 import os, sys
 T = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../tr')
-DC = '--dc' in sys.argv      # the Dreamcast version's: dcvo/tr
-if DC: sys.argv.remove('--dc'); T = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../dcvo/tr')
+DC = '--dc' in sys.argv      # the Dreamcast version's: hotd/tr
+if DC: sys.argv.remove('--dc'); T = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../hotd/tr')
 HOTD = '--hotd' in sys.argv      # The House of the Dead 2's: hotd/tr
 if HOTD: sys.argv.remove('--hotd'); T = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../hotd/tr')
 new = {}

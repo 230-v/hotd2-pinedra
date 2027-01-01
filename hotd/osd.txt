@@ -24,3 +24,16 @@ blood      = Blood Colour: Original, Red
 chapter    = Start at Chapter: 1, 2, 3, 4, 5, 6
 invincible = Invincible: Off, On
 onehit     = One Hit Kills: Off, Some, All
+[Debug]
+-
+fps        = FPS Counter: Off, On
+[System]
+-
+clock      = CPU Clock: 1000, 800, 1200
+[VMU]
+-
+vmu        = VMU: This Game, Shared, My File
+vmufile    = My File: *.bin, *.vmu
+vmusave    = Save VMU
+[Cheats]
+unlock     = Unlock Everything: Off, On

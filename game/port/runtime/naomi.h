@@ -26,7 +26,7 @@ void naomi_maple_init(void);
 #define NAOMI_IN_COIN 0x08u
 #define NAOMI_IN_GEAR_DRIVE 0x10u
 #define NAOMI_IN_GEAR_REVERSE 0x20u
-/* here (Virtual-On) steer and accel carry players 1 and 2's JVS switches, 16 bits each, brake nothing: VO_* */
+/* here steer and accel carry players 1 and 2's JVS switches, 16 bits each, brake nothing: VO_* */
 void naomi_inputs(int steer, int accel, int brake, unsigned buttons);
 #define VO_UP 0x2000u
 #define VO_DOWN 0x1000u

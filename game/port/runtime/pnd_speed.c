@@ -177,7 +177,7 @@ void pnd_work_irq(void)
     }
 }
 
-/* Virtual-On (2026-12-27): every frame whose work took over 50 ms, with what went on in it (on with PND_STATS or PND_SLOW=1):
+/* (2026-12-27) every frame whose work took over 50 ms, with what went on in it (on with PND_STATS or PND_SLOW=1):
    the code block in place, whether one was being loaded, and what the frame did more of than others. What each function took:
    PND_PROF with PND_PROF_GAME=1, and tools/slow.py */
 unsigned long long von_n_unpacked, von_n_deciphered, von_n_ffst;       /* bytes out of zlib; words out of the ROM board's cipher; the sound bus's polls */
@@ -203,7 +203,7 @@ void von_test_hooks(void)                        /* (the Dreamcast version: at e
 {
 #ifdef PORT_DC
     /* VON_WIN=1 (a test: the whole game with the random player, to see its end): player 1's armour kept full, the opponent's at 1 while he
-       stands. Two records 117Ch apart, two halfwords each: the armour, the bar's (found by VON_DUMP, dcvo/find.py) */
+       stands. Two records 117Ch apart, two halfwords each: the armour, the bar's (found by VON_DUMP, hotd/find.py) */
     static int win = -1; extern int von_block_is_game(void);
     if (win < 0) win = getenv("VON_WIN") && atoi(getenv("VON_WIN"));
     if (win && von_block_is_game()) {
@@ -395,7 +395,7 @@ static int pnd_wait_nap(void)
     return 0;
 }
 
-/* (Virtual-On, 2026-12-28) Linux stops a real-time thread for 50 ms of a second in which it has not slept that long (sched_rt_runtime_us). The Dreamcast
+/* (2026-12-28) Linux stops a real-time thread for 50 ms of a second in which it has not slept that long (sched_rt_runtime_us). The Dreamcast
    version's opening movie polls its player through dozens of routines without ever coming to the frame's wait: 60 ms with no picture once a second.
    So the game thread keeps its own account: 7 % of the time is owed as sleep, and once it owes 10 ms it sleeps 1.1 ms at a time. A fight's
    waits pay it by themselves. PND_REST=0: off */
@@ -436,7 +436,7 @@ static void rest_due(void)
     last = t;
 }
 
-/* Virtual-On (the game's own code translated, no C to call the wait's callback through port_icall): the same at a safe
+/* another game (the game's own code translated, no C to call the wait's callback through port_icall): the same at a safe
    point, each 256 instructions, which sh4.c says lies in the wait's loop or not: the accounting, a poll of what is due,
    and the nap */
 void pnd_guest_wait(int waiting)
@@ -521,13 +521,41 @@ void *port_icall(void *p)
     return p;
 }
 
-/* Virtual-On (2026-12-28): PND_SWAP_CORES=1: the game thread on core 1, all that was there on core 0. The USB interrupts (a
+/* (2026-12-28) PND_SWAP_CORES=1: the game thread on core 1, all that was there on core 0. The USB interrupts (a
    DualSense: 20,000 a second) are all core 0's, and were about 1.5 ms of the game thread's every frame */
 int pnd_core(int role)
 {
     static int swap = -1;
     if (swap < 0) { const char *e = getenv("PND_SWAP_CORES"); swap = e && atoi(e) > 0; }
     return swap ? 1 - role : role;
+}
+static void *hold_files(void *large)                 /* 0: the program and its libraries; 1: large files of data */
+{
+    FILE *f = fopen("/proc/self/maps", "r");
+    char line[512];
+    static struct { unsigned long a, n; } big[16]; int nbig = 0;
+    const int which = large != 0;
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    if (which) { cpu_set_t set; CPU_ZERO(&set); CPU_SET(pnd_core(1), &set); pthread_setaffinity_np(pthread_self(), sizeof set, &set); }
+    while (f && fgets(line, sizeof line, f)) {
+        unsigned long a, b;
+        char perms[8], path[384];
+        path[0] = 0;
+        if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %383s", &a, &b, perms, path) == 4 && path[0] == '/' &&
+            strncmp(path, "/dev/", 5) != 0 && strncmp(path, "/memfd", 6) != 0 && !strstr(line, "(deleted)") &&
+            perms[0] == 'r' && perms[3] != 's') {
+            const int data = perms[2] != 'x' && b - a > (32u << 20) && strstr(path, ".bin");
+            if (data != which) continue;
+            if (!data) mlock((void *)a, b - a);
+            else if (nbig < 16) big[nbig].a = a, big[nbig++].n = b - a;
+        }
+    }
+    if (f)
+        fclose(f);
+    for (int i = 0; i < nbig; i++) mlock((void *)big[i].a, big[i].n);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    fprintf(stderr, "pnd_place: %s held in memory after %.1f s\n", which ? "the large files" : "the program", (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9);
+    return 0;
 }
 void pnd_place(int core, int realtime)
 {
@@ -543,19 +571,11 @@ void pnd_place(int core, int realtime)
         const char *m = getenv("PND_MLOCK");
         if (!locked && !(m && m[0] == '0')) {
             locked = 1;
-            FILE *f = fopen("/proc/self/maps", "r");
-            char line[512];
-            while (f && fgets(line, sizeof line, f)) {
-                unsigned long a, b;
-                char perms[8], path[384];
-                path[0] = 0;
-                if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %383s", &a, &b, perms, path) == 4 && path[0] == '/' &&
-                    strncmp(path, "/dev/", 5) != 0 && strncmp(path, "/memfd", 6) != 0 && !strstr(line, "(deleted)") &&
-                    perms[0] == 'r' && perms[3] != 's')
-                    mlock((void *)a, b - a);
-            }
-            if (f)
-                fclose(f);
+            /* by a thread of its own (2026-12-31): this one gets the ticker's signal all the time, and each breaks mlock() off, which begins again: with the NAOMI ROM's 117 MB not in the page
+               cache a restored state came after more than 11 s, now after 5 to 7. The program is waited for, a large file of data (over 32 MB) is not */
+            pthread_t t; if (!pthread_create(&t, 0, hold_files, (void *)0)) pthread_join(t, 0);
+            pthread_attr_t at; pthread_attr_init(&at); pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+            pthread_create(&t, &at, hold_files, (void *)1);
         }
     }
     const char *e = getenv("PND_PIN");
@@ -574,7 +594,7 @@ void pnd_place(int core, int realtime)
     }
 }
 
-/* Virtual-On (2026-12-27): the sound thread's wait. MiSTer's main program never sleeps: whatever the second core has left it
+/* (2026-12-27) the sound thread's wait. MiSTer's main program never sleeps: whatever the second core has left it
    spends asking the FPGA over the bridge, and with the sound made cheap that slowed the game thread's memory by a quarter
    (a fight's frame 14.3 ms, 18.3 with the core left to it). So the sound thread, real-time, keeps the core for PND_HOLD %
    of its free time without touching memory, and leaves the rest to the main program (the controller comes through it) */

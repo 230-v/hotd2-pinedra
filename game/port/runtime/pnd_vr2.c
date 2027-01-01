@@ -59,7 +59,7 @@
    test of that end. A core that is not there at the start, or does not take the session's first word (a load that
    did not come up): status 7 and a line for the player, from the device layer's dev_open (runtime 0.1.6). PND_STATS=N: every N frames the core's side (pnd_vr2_stats). */
 #define _GNU_SOURCE
-#if (defined(PORT_HOTD2) || defined(PORT_DCVO) || defined(PORT_VOARC)) && !defined(PORT_STATES)
+#if (defined(PORT_HOTD2A) || defined(PORT_HOTD2)) && !defined(PORT_STATES)
 #define PORT_STATES 1                            /* (as port.h: this file does not include it) */
 #endif
 #include <stdint.h>
@@ -389,6 +389,8 @@ static volatile int held;               /* the start animation draws (pnd_vr2_ho
    (the frame before it is really done), and a write into texture memory waits for the real end first (pnd_vr2_settle, from pvr_vram_write) */
 #if defined(PORT_HOTD2)
 #define PND_OVERLAP 6000                /* chapter 6's busiest scene: the core draws for 6 to 9 ms but ends 17 to 19 after STARTRENDER; no write into texture memory waited in chapters 1, 4, 6 */
+#elif defined(PORT_HOTD2A)
+#define PND_OVERLAP 6000                /* (2026-12-30: as the Dreamcast version) */
 #else
 #define PND_OVERLAP 0
 #endif
@@ -475,7 +477,7 @@ void pnd_vr2_tick(void)
                 n_gpu_over++;
         }
         { extern void pnd_ev(int what, int arg); pnd_ev(15, 0); }
-        { extern void pnd_ev(int what, int arg); uint32_t dn, cy; dev_status(dv, &dn, &cy); pnd_ev(23, (int)(cy >> 7 < 65535 ? cy >> 7 : 65535)); }     /* the core's own clocks for it, in 128s (pace.py) */
+        { extern void pnd_ev(int what, int arg); uint32_t dn, cy; dev_status(dv, &dn, &cy); pnd_ev(23, (int)(cy >> 7 < 65535 ? cy >> 7 : 65535)); { extern void von_mips_core(uint32_t us) __attribute__((weak)); if (von_mips_core) von_mips_core((uint32_t)(cy * 3ull / 400)); } }     /* the core's own clocks for it, in 128s (pace.py) */
         hw_raise(2);                    /* TSP, ISP, video: the render's end */
         hw_raise(1);
         hw_raise(0);
@@ -516,7 +518,7 @@ __attribute__((destructor)) static void say_stopped(void)
     fputs("The graphics core stopped answering. A lower GPU clock (SPEC VR2) in Settings, General may help.\n", stderr);
 }
 
-/* Virtual-On (2026-12-28): a stop of the core kept in hangs.log beside the program (log.txt is made anew at each start; PND_HANG_LOG=file
+/* (2026-12-28) a stop of the core kept in hangs.log beside the program (log.txt is made anew at each start; PND_HANG_LOG=file
    another, 0 none): the date, the core's version and clock, the frame, and the core's state words twice, a quarter of a second apart (the same
    both times: it stands still). tools/vr2/dbg_words.py of the core's repository reads them. The stop known in core 0.2.2 and 0.2.3 (its issue 2, a
    queue that overflows at a frame's end; mended in 0.3.0) has the renderer in state 4 (S_ENTRY) or 11 (S_REC_LOAD) */
@@ -761,7 +763,7 @@ void pnd_vr2_ta32(const uint32_t *w)
 #endif
     ta_off[ta_slot] += 32;
     ta_bytes += 32;
-    uint32_t lim = ta_off[ta_slot];      /* (Virtual-On: no worker) */
+    uint32_t lim = ta_off[ta_slot];      /* (no worker) */
     if (open_k && lim > fill_last && lim - fill_last >= FILL_STEP) {
         fill_last = lim;
         fill_word(open_k, fill_last);

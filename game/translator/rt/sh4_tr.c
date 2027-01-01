@@ -37,7 +37,7 @@ static struct {
 static unsigned long long w_hash, w_count;
 static struct wl w_first[KEEP];
 static int in_check;
-static unsigned char calls[SH4_TR_N], calls_ov[8][0x100000];   /* (Virtual-On: the blocks' own) */
+static unsigned char calls[SH4_TR_N], calls_ov[8][0x100000];   /* (the blocks' own) */
 
 void sh4_wlog(u32 a, int sz, u32 v)
 {
@@ -48,7 +48,7 @@ void sh4_wlog(u32 a, int sz, u32 v)
     w_count++;
 }
 
-/* Virtual-On, VON_NATIVE=1: only the routines written by hand (von_kernel.c) are checked, one call of so many, by what
+/* another game, VON_NATIVE=1: only the routines written by hand (von_kernel.c) are checked, one call of so many, by what
    they leave: every address's last value but the stack's below r15, and the registers a caller may count on */
 int von_native __attribute__((weak)) = -1;        /* (a game without routines by hand has only this one) */
 static struct { u32 a, v; int side; } *last;
@@ -56,8 +56,13 @@ static struct { u32 a, v; int side; } *last;
 static u32 last_at(u32 a) { u32 h = (a * 2654435761u) >> 12; while (last[h].side && last[h].a != a) h = (h + 1) & (LAST - 1); return h; }
 /* the film's cosine transform alone: its floats as the fast FTRV rounds them, the interpreter's exact ones off in the last place; the 16-bit results it
    is for have to be the same all the same */
+#ifdef PORT_HOTD2A
+#define LAMP_KEPT 0x0C0CB9E0u
+#define CUT_KEPT 0x0C9D47A0u
+#else
 #define LAMP_KEPT 0x0C04D8A0u
 #define CUT_KEPT 0x0C4C66A0u
+#endif
 static int r0_free;                              /* (arcade HotD2's 0C0C3AC0: its caller loads r0 at once) */
 static int near_ok; static unsigned long near_n;
 static int lamps_ok;                             /* HotD2's 0C043DE0 and 0C044260: their one caller takes r4 to r6 and r10 to r12 only; the corners kept at 0C04D8A0 are nobody else's */
@@ -92,11 +97,13 @@ static int native_differs(const struct sh4_regs *a, const struct sh4_regs *b, co
 int sh4_tr_check_due(u32 entry)
 {
     if (von_native) {
-        static unsigned n[10]; static int every;
-#if defined(PORT_HOTD2)
+        static unsigned n[20]; static int every;
+#if defined(PORT_HOTD2A)
+        const int k = entry == 0x0C0C32A0 ? 0 : entry == 0x0C0C33E0 ? 1 : entry == 0x0C0C1DB0 ? 2 : entry == 0x0C0C1F0C ? 3 : entry == 0x0C0C38C0 ? 4 : entry == 0x0C0C55C0 ? 5 : entry == 0x0C0C5160 ? 9 : entry == 0x0C0C3AC0 ? 6 : entry == 0x0C0C3100 ? 7 : entry == 0x0C0C2D60 ? 8 : -1;
+#elif defined(PORT_HOTD2)
         const int k = entry == 0x0C040360 ? 0 : entry == 0x0C047368 ? 1 : entry == 0x0C03FAC0 ? 2 : entry == 0x0C03FC1C ? 3 : entry == 0x0C043DE0 ? 4 : entry == 0x0C044260 ? 5 : entry == 0x0C0406C0 ? 6 : entry == 0x0C040B60 ? 7 : entry == 0x0C040D60 ? 8 : entry == 0x0C01B88C ? 9 : -1;
 #elif defined(PORT_DC)
-        const int k = entry == 0x8C060BF4 ? 0 : entry == 0x8C015DF4 ? 1 : entry == 0x8C0167C0 ? 2 : entry == 0x8C017150 ? 3 : entry == 0x8C015D20 ? 4 : entry == 0x8C014F06 ? 5 : entry == 0x8C015C60 ? 6 : entry == 0x8C015B42 ? 7 : entry == 0x8C19D394 ? 8 : entry == 0x8C19B7D0 ? 9 : -1;
+        const int k = entry == 0x8C060BF4 ? 0 : entry == 0x8C061718 ? 9 : entry == 0x8C0613C4 ? 10 : entry == 0x8C061300 ? 11 : entry == 0x8C061950 ? 12 : entry == 0x8C061A30 ? 15 : entry == 0x8C061AD4 ? 16 : entry == 0x8C061B78 ? 17 : entry == 0x8C060ED8 ? 13 : entry == 0x8C060F78 ? 14 : entry == 0x8C015DF4 ? 1 : entry == 0x8C0167C0 ? 2 : entry == 0x8C017150 ? 3 : entry == 0x8C015D20 ? 4 : entry == 0x8C014F06 ? 5 : entry == 0x8C015C60 ? 6 : entry == 0x8C015B42 ? 7 : entry == 0x8C19D394 ? 8 : entry == 0x8C19B7D0 ? 9 : -1;
 #else
         const int k = entry == 0x0C024780 ? 0 : entry == 0x0C024950 ? 1 : entry == 0x0C025360 ? 2 : entry == 0x0C025CF0 ? 3 : entry == 0x0C024880 ? 4 : entry == 0x0C023966 ? 5 : entry == 0x0C0246C0 ? 6 : entry == 0x0C0245C2 ? 7 : entry == 0x0C039B30 ? 8 : entry == 0x0C0360D0 ? 9 : -1;
 #endif
@@ -184,7 +191,7 @@ int sh4_tr_check_run(u32 entry)
         sh4_tr_fn f = sh4_tr_at(sh4c.pc);
         if (sh4c.pc == SENTINEL || ++turns > 3000000ul) break;
         if (turns == 1000000ul) fprintf(stderr, "sh4_tr: check %08X: long in the translated run, at %08X\n", entry, sh4c.pc);
-        if (f) f(); else sh4_step(0);
+        if (f) sh4_tr_enter(f); else sh4_step(0);
     }
     sh4_wlog_on = 0;
     hw_check_ns = 0;

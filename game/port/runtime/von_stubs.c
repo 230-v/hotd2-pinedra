@@ -22,6 +22,9 @@ int pnd_fast_math(void)
 }
 void pnd_fast_frame(void) { if (pnd_fast < 0) pnd_fast_math(); }
 void pnd_worker_nudge(void) {}
+#ifdef PORT_HOTD2A
+__attribute__((weak)) uint32_t von_model_run(const void *job) { (void)job; return 0; }      /* (no routines by hand yet) */
+#endif
 #if defined(PORT_STATES) && !defined(PORT_DC)
 extern const char *port_data_dir;
 const char *port_save_dir(void) { return port_data_dir; }      /* the aiming settings and the save states, beside the EEPROM and the battery RAM */

@@ -1,0 +1,33 @@
+# House of the Dead 2 (arcade): its lines in MiSTer's OSD (pinedra_osd.py). New lines at a page's end, best at the file's end, so that saved choices keep their meaning
+pause      = Pause: Off, On
+reset      = Reset
+[Savestates]
+-
+stateto    = Savestates to SDCard: On, Off
+slot       = Savestate Slot: 1, 2, 3, 4
+savestate  = Save state (Alt-F1)
+loadstate  = Restore state (F1)
+[Input]
+-
+aim1       = Player 1: Auto, Pad, LightGun, Mouse
+crosshair1 = LGun P1 Crosshair: Auto, On, Off
+calibrate1 = LGun P1 Calibrate
+-
+aim2       = Player 2: Auto, Pad, LightGun, Mouse
+crosshair2 = LGun P2 Crosshair: Auto, On, Off
+calibrate2 = LGun P2 Calibrate
+-
+aimspeed   = Aiming Speed: Normal, Slower, Faster, Fastest
+[Cheats]
+-
+blood      = Blood Colour: Original, Red
+invincible = Invincible: Off, On
+onehit     = One Hit Kills: Off, Some, All
+chapter    = Start at Chapter: 1, 2, 3, 4, 5, 6
+[Debug]
+-
+fps        = FPS Counter: Off, On
+[System]
+-
+region     = Region: USA, Japan, Export, Australia, Korea
+clock      = CPU Clock: 1000, 800, 1200

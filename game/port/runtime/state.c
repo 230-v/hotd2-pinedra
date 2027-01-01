@@ -17,10 +17,8 @@
 #include <spawn.h>
 #include <unistd.h>
 #ifdef PORT_STATES
-#if defined(PORT_VOARC)
-#define MAGIC 0x31564F56u
-#elif defined(PORT_DCVO)
-#define MAGIC 0x31544F56u
+#if defined(PORT_HOTD2A)
+#define MAGIC 0x31545348u
 #else
 #define MAGIC 0x31445448u                         /* (each game its own) */
 #endif
@@ -38,6 +36,7 @@ static void put(const void *p, size_t n) { if (mem_n + n > MEM_MAX) bad = 1; els
 static const char *say_; static unsigned long say_till;
 static volatile int news;                        /* a message not shown yet: a paused game lets three pictures go for it */
 static void say(const char *t) { say_ = t; say_till = port_frames + 90; news = 1; }
+void osd_say(const char *t) { say(t); }
 const char *state_say(void) { return say_ && port_frames < say_till ? say_ : 0; }      /* (aim.c shows it) */
 /* packed by the megabyte, in LZ4's block format (written here from its description): a state is some 40 % smaller, the card's part of the time with it. File: PACKED, then for each piece its
    length, its packed length (the same: as it is) and the bytes; a length of 0 ends it */
@@ -81,6 +80,13 @@ static int unpack(const uint8_t *in, size_t n, uint8_t *out, size_t want)       
     }
     return o == want;
 }
+/* the whole of it is where it belongs, the card if it goes there: said then, not before (2026-12-31) */
+static void say_saved(const char *name)
+{
+    static char t[40]; const char *q = strrchr(name, '.');
+    if (q && q > name && q[-1] >= '1' && q[-1] <= '4') snprintf(t, sizeof t, "State %c saved", q[-1]); else snprintf(t, sizeof t, "State saved");
+    say(t);
+}
 static void *write_out(void *u)
 {
     (void)u;
@@ -107,7 +113,7 @@ static void *write_out(void *u)
     if (o) fsync(fileno(o));
     if (!o || fclose(o) || no || rename(part, want_name)) no = 1, perror(want_name), remove(part);
     fprintf(stderr, "state: %s %s, %zu KB, written in %.1f s\n", want_name, no ? "NOT written" : "is written", sum >> 10, (double)(ns() - from) / 1e9);
-    { static char t[40]; const char *q = strrchr(want_name, '.'); if (q && q > want_name && q[-1] >= '1' && q[-1] <= '4') snprintf(t, sizeof t, "SLOT %c SAVED", q[-1]); else snprintf(t, sizeof t, "STATE SAVED"); say(no ? "STATE NOT SAVED" : t); }
+    if (no) say("State not saved"); else if (!card[0]) say_saved(want_name);
     char from_[512]; memcpy(from_, want_name, sizeof from_);
     munmap(mem, MEM_MAX); writing = 0;
     if (no || !card[0]) return 0;
@@ -116,15 +122,24 @@ static void *write_out(void *u)
     pthread_mutex_lock(&one);
     const uint64_t c0 = ns(); pid_t k; int st = -1;
     char *av[] = { "sh", "-c", "cp \"$0\" \"$1.new\" && sync \"$1.new\" && mv \"$1.new\" \"$1\"", from_, card, 0 };
-    if (posix_spawnp(&k, "sh", 0, 0, av, environ) || waitpid(k, &st, 0) != k || st) { fprintf(stderr, "state: %s NOT written to the card\n", card); say("NOT SAVED TO SDCARD"); }
-    else fprintf(stderr, "state: %s is on the card after %.1f s\n", card, (double)(ns() - c0) / 1e9);
+    if (posix_spawnp(&k, "sh", 0, 0, av, environ) || waitpid(k, &st, 0) != k || st) { fprintf(stderr, "state: %s NOT written to the card\n", card); say("State not saved to SDCard"); }
+    else { fprintf(stderr, "state: %s is on the card after %.1f s\n", card, (double)(ns() - c0) / 1e9); say_saved(card); }
     pthread_mutex_unlock(&one);
     return 0;
+}
+/* a file looked through while the game goes on, before it is ended for a restore (state_fits): the same walk as a save, but each part's length only compared with the file's. No part's saving changes
+   anything, so nor does this */
+static int looking;
+static void look(uint32_t n)
+{
+    uint32_t k = 0;
+    if (!bad && (fread(&k, 4, 1, f) != 1 || k != n || fseek(f, (long)n, SEEK_CUR))) { fprintf(stderr, "state: a part of %u bytes where %u are wanted\n", k, n); bad = 1; }
 }
 void st_do(void *p, uint32_t n)
 {
     uint32_t k = n;
     if (bad) return;
+    if (looking) { look(n); return; }
     if (loading) {
         if (fread(&k, 4, 1, f) != 1 || k != n || fread(p, 1, n, f) != n) { fprintf(stderr, "state: a part of %u bytes where %u are wanted\n", k, n); bad = 1; }
     } else put(&k, 4), put(p, n);
@@ -135,6 +150,14 @@ static void pages(uint32_t at, uint32_t size)
     static uint32_t buf[1024];
     volatile uint32_t *const m = (volatile uint32_t *)(uintptr_t)port_hi(at);
     uint32_t head[2] = { at, size }, was[2] = { at, size };
+    if (looking) {
+        if (bad || fread(&head[0], 4, 1, f) != 1 || head[0] != 8 || fread(head, 8, 1, f) != 1 || head[0] != at || head[1] != size) { bad = 1; return; }
+        for (uint32_t p = 0, last = 0, n = 0;; n++, last = p) {
+            if (fread(&p, 4, 1, f) != 1) { bad = 1; return; }
+            if (p == ~0u) return;
+            if (p >= size / 4096u || (n && p <= last) || fseek(f, 4096, SEEK_CUR)) { bad = 1; return; }
+        }
+    }
     const int sparse = at >= 0xFF000000u, regs = sparse || size <= 0x10000u;        /* (16 MB of which a few pages are used) */
     st_do(head, 8);
     if (head[0] != was[0] || head[1] != was[1]) bad = 1;
@@ -183,20 +206,33 @@ static void all(void)
     { void von_blocks_state(void) __attribute__((weak)); if (von_blocks_state) von_blocks_state(); }
 #else
     naomi_rom_state(); naomi_maple_state();
-#ifdef PORT_VOARC
-    { void naomi_cipher_state(void); naomi_cipher_state(); }
-    { void von_blocks_state(void) __attribute__((weak)); if (von_blocks_state) von_blocks_state(); }
-#endif
 #endif
     sh4_state();
     pvr_state();
     hw_state();                                  /* last: the clocks go on from here */
 }
+/* 1: NAME is a whole state that this program can load */
+static int state_fits(const char *name)
+{
+    uint32_t m = 0; long end, at;
+    if (!(f = fopen(name, "rb"))) return 0;
+    setvbuf(f, 0, _IOFBF, 8192);
+    looking = 1; loading = bad = 0;
+    if (fread(&m, 4, 1, f) != 1 || (m != MAGIC && m != PACKED)) bad = 1;
+    else if (m == MAGIC) {
+        all(); at = ftell(f); fseek(f, 0, SEEK_END); end = ftell(f);
+        if (at != end) bad = 1;                  /* (cut off, or more in it than this program knows) */
+    }
+    fclose(f); f = 0; looking = 0; m = (uint32_t)bad; bad = 0;
+    return !m;
+}
 void state_init(void)
 {
     const char *e = getenv("STATE_SAVE"), *q;
+    if (getenv("STATE_REFUSED")) say("State could not be loaded"), say_till = 1200;      /* (the start script, after a load that ended with 2: the game from its beginning instead) */
     if (e && (q = strchr(e, ':'))) { want_at = strtoul(e, 0, 10); snprintf(want_name, sizeof want_name, "%s", q + 1); state_wanted |= 1; }
 }
+void state_ask(const char *file) { want_at = 0; snprintf(want_name, sizeof want_name, "%s", file); state_wanted |= 1; }     /* (tests) */
 void hw_clocks_on(uint64_t ns);
 int pvr_state_quiet(void), pnd_vr2_state_quiet(void), port_in_interrupt(void);
 void pnd_models_wait(void);
@@ -211,7 +247,7 @@ void state_save_now(void)
     state_wanted &= ~1;
     pnd_models_wait();
     mem = mmap(0, MEM_MAX, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (mem == MAP_FAILED) { say("STATE NOT SAVED"); return; }
+    if (mem == MAP_FAILED) { say("State not saved"); return; }
     const uint64_t from = ns(); const uint32_t m = MAGIC;
     hw_clocks_on(~0ull);
     loading = bad = 0; mem_n = 0;
@@ -222,8 +258,12 @@ void state_save_now(void)
     pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     pthread_attr_setinheritsched(&a, PTHREAD_EXPLICIT_SCHED); pthread_attr_setschedpolicy(&a, SCHED_OTHER); pthread_attr_setschedparam(&a, &sp);
     writing = 1;
-    if (bad || pthread_create(&t, &a, write_out, 0)) { writing = 0; munmap(mem, MEM_MAX); say("STATE NOT SAVED"); }
-    else say("SAVING STATE");
+    if (bad || pthread_create(&t, &a, write_out, 0)) { writing = 0; munmap(mem, MEM_MAX); say("State not saved"); }
+    else {                                       /* the words as in MiSTer's PSX core */
+        static char t[40]; const char *q = strrchr(want_name, '.');
+        if (q && q > want_name && q[-1] >= '1' && q[-1] <= '4') snprintf(t, sizeof t, "Save to state %c", q[-1]); else snprintf(t, sizeof t, "Save state");
+        say(t);
+    }
 }
 /* the OSD's lines "savestate" and "loadstate" (aim.c), named and ordered as in MiSTer's other cores (PSX, Gameboy): four slots ("slot"), beside the player's saves; "stateto" 0 on the card,
    1 in the machine's memory (/tmp): quick, nothing written to the card, gone when it is switched off; a slot not there yet is loaded from the card. To load: the program ends with 10, the
@@ -234,8 +274,12 @@ extern const char *port_vmu_dir;                 /* --vmu DIR: the save folder (
 static void slot_name(char *b, size_t n, int slot, int ram)
 {
     const char *d = port_vmu_dir ? port_vmu_dir : port_save_dir(); uint32_t h = 2166136261u; for (const char *q = d; *q; q++) h = (h ^ (uint8_t)*q) * 16777619u;
+    const char *e = getenv("STATE_FILES");       /* (the start script: DIR/GAME, where MiSTer's own cores have theirs, /media/fat/savestates: DIR/GAME_1.ss to _4) */
+    if (!ram && e && *e) { snprintf(b, n, "%s_%d.ss", e, slot + 1); return; }
     if (ram) snprintf(b, n, "/tmp/%s_%08x_state%d.st", PORT_NAME, h, slot + 1); else snprintf(b, n, "%s/state%d.st", d, slot + 1);      /* (h: another save folder has states of its own) */
 }
+/* where the card's copies were until 2026-12-31, beside the player's saves: still read when the slot is empty in the new place */
+static void slot_old(char *b, size_t n, int slot) { snprintf(b, n, "%s/state%d.st", port_vmu_dir ? port_vmu_dir : port_save_dir(), slot + 1); }
 static long room_kb(void)                        /* the machine's free memory */
 {
     char l[128]; long kb = 1 << 30; FILE *f = fopen("/proc/meminfo", "r");
@@ -244,7 +288,7 @@ static long room_kb(void)                        /* the machine's free memory */
     return kb;
 }
 /* little memory left: the copies in memory that are on the card as well go, KEEP's not */
-#if defined(PORT_VOARC)
+#if defined(PORT_HOTD2A)
 #define ROOM_MB 220                              /* (NAOMI: a state is 36 MB and the game wants its ROM's pages at hand: with 146 MB of states in memory it was killed for want of it, 2026-12-30) */
 #define NEED_MB 130
 #else
@@ -265,21 +309,27 @@ void state_slot(int load, int slot)              /* slot 0..3: F1 to F4 (aim.c) 
     static char text[40];
     const int only = aim_osd("stateto") == 1;
     char b[512], c[512]; slot_name(b, sizeof b, slot, 1); slot_name(c, sizeof c, slot, 0);
-    if (writing || state_wanted & 1) { say("STILL SAVING"); return; }
+    if (writing || state_wanted & 1) { say("Still saving"); return; }
     if (load) {
+        if (access(c, R_OK)) slot_old(c, sizeof c, slot);
         if (access(b, R_OK)) memcpy(b, c, sizeof b);
-        if (access(b, R_OK)) { snprintf(text, sizeof text, "SLOT %d IS EMPTY", slot + 1); say(text); return; }
+        if (access(b, R_OK)) { snprintf(text, sizeof text, "State %d is empty", slot + 1); say(text); return; }
+        if (!state_fits(b)) {                    /* the game goes on; the card's copy may be whole */
+            const int other = strcmp(b, c) && state_fits(c);
+            fprintf(stderr, "state: %s cannot be loaded\n", b);
+            if (!other) { snprintf(text, sizeof text, "State %d could not be loaded", slot + 1); say(text); return; }
+            memcpy(b, c, sizeof b);
+        }
         char l[96]; snprintf(l, sizeof l, "/tmp/%s_load", PORT_NAME);
         FILE *f = fopen(l, "w"); if (!f) return;
         fprintf(f, "%s\n", b); fclose(f);
         make_room(slot);
-        fprintf(stderr, "state: slot %d chosen at picture %lu: %s\n", slot + 1, port_frames, b); fflush(0); _exit(10);
+        fprintf(stderr, "state: slot %d chosen at picture %lu: %s\n", slot + 1, port_frames, b); fflush(0); { extern int dc_card_flush(void) __attribute__((weak)); if (dc_card_flush) dc_card_flush(); } _exit(10);
     }
     const long need = NEED_MB;                   /* a state, and some for the game */
     card_name[0] = 0; make_room(slot);
-    if (room_kb() < need * 1024) {
+    if (room_kb() < need * 1024) {               /* (also with "Savestates to SDCard: Off": better there than lost) */
         fprintf(stderr, "state: only %ld KB of memory free\n", room_kb());
-        if (only) { say("NO ROOM IN MEMORY"); return; }
         remove(b); memcpy(want_name, c, sizeof c);
     } else { memcpy(want_name, b, sizeof b); if (!only) memcpy(card_name, c, sizeof c); }
     want_at = 0; state_wanted |= 1;
@@ -288,6 +338,7 @@ void state_line(int load) { const int s = aim_osd("slot"); state_slot(load, s > 
 /* the OSD's line "pause" (osd.txt; aim.c asks once a picture): the program stands at a safe point, its clocks and its sound with it, the last picture stays. PAUSE_AT=N:S: S seconds at picture N, for tests */
 volatile int state_paused;                       /* (aica.c: silence) */
 static unsigned long pause_at, pause_s;
+static int osd_pause(void) { return aim_osd("pause") == 1; }
 void state_pause_look(void)
 {
     static int asked;
@@ -296,7 +347,7 @@ void state_pause_look(void)
     if (news) news = 0, let = 3;
     if (let > 0) { let--; return; }
     if (state_wanted & 1 && port_frames >= want_at) return;
-    if (aim_osd("pause") == 1 || (pause_at && port_frames >= pause_at)) state_wanted |= 2;
+    if (osd_pause() || (pause_at && port_frames >= pause_at)) state_wanted |= 2;
 }
 static void pause_here(void)
 {
@@ -305,7 +356,7 @@ static void pause_here(void)
     if (test && !began) began = from;
     hw_clocks_on(~0ull);                         /* the ticker stands */
     aica_state_lock(1); state_paused = 1; aica_state_lock(0);
-    while (aim_osd("pause") == 1 || (test && ns() - began < pause_s * 1000000000ull)) {
+    while (osd_pause() || (test && ns() - began < pause_s * 1000000000ull)) {
         extern void aim_paused(void); aim_paused();       /* Reset, Save state, Restore state, the keys */
         if (news || (state_wanted & 1 && port_frames >= want_at)) break;
         usleep(10000);
@@ -356,7 +407,7 @@ int state_load(void)
     fclose(f); free(whole); whole = 0; loading = 0; const uint64_t to = ns();
     if (bad) { fprintf(stderr, "state: %s is no state of this program\n", e); exit(2); }
     fprintf(stderr, "state: %s loaded, picture %lu, %.1f s\n", e, port_frames, (double)(to - from) / 1e9);
-    { static char t[40]; const char *q = strrchr(e, '.'); if (q && q > e && q[-1] >= '1' && q[-1] <= '4') snprintf(t, sizeof t, "SLOT %c RESTORED", q[-1]), say(t); }
+    { static char t[40]; const char *q = strrchr(e, '.'); if (q && q > e && q[-1] >= '1' && q[-1] <= '4') snprintf(t, sizeof t, "Restore state %c", q[-1]), say(t); }
     return 1;
 }
 #endif

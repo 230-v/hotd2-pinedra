@@ -836,9 +836,83 @@ static double now_s(void)
 }
 
 /* the animation, if this start is to have it; 1 when it played */
+/* Pinedra, local (2027-01-01): two pages in the animation's font, for the time a game cannot draw yet.
+   PND_LOADING=TITLE: after the animation (or without it) the title and "Loading...", which stay until the game's first picture.
+   PND_PREPARE=FILE: the program does nothing but show that file, and ends: the title, then the percent done (-1: no bar), then up to three
+   lines of text. Written anew (beside it, then renamed) by whoever prepares the game's data; it ends when the file is gone, and for a page
+   without a bar (something is missing) when a button is pressed or after 60 seconds. */
+static struct { char title[64], line[3][72]; int percent; } page;
+static void page_scene(void)                     /* (looks like MiSTer's own menu on this core: a dark box with yellow letters. That one is main's alone: a program cannot write into it) */
+{
+    const uint32_t lit = 0xFFFEF100u;
+    ta_n = 0, ta_st = ST_NONE, clip_right = 1e9f;
+    state(ST_BLEND, 0);
+    box(0, 0, view_w, view_h, 0xFF000000u);
+    const float mid = view_w / 2, x0 = mid - 250, x1 = mid + 250, y0 = 120, y1 = 360;
+    box(x0, y0, x1, y1, 0xFF181818u);
+    box(x0, y0, x1, y0 + 34, lit);
+    text(mid + text_w(20, page.title) / 2, y0 + 24, 20, page.title, 0xFF181818u);
+    if (page.percent >= 0) {
+        char n[8]; const int k = page.percent > 100 ? 100 : page.percent;
+        state(ST_BLEND, 0);
+        box(mid - 200, 195, mid + 200, 221, lit);
+        box(mid - 198, 197, mid + 198, 219, 0xFF181818u);
+        if (k) box(mid - 196, 199, mid - 196 + 392.0f * (float)k / 100.0f, 217, lit);
+        snprintf(n, sizeof n, "%d %%", k);
+        text(mid + text_w(17, n) / 2, 248, 17, n, lit);
+    }
+    for (int i = 0; i < 3; i++)
+        text(mid + text_w(18, page.line[i]) / 2, (page.percent >= 0 ? 290 : page.line[1][0] ? 225 : 262) + 28.0f * (float)i, 18, page.line[i], lit);
+    const uint32_t end[8] = { 0 };
+    put8(end);
+}
+static int page_read(const char *name)
+{
+    FILE *f = fopen(name, "r"); char t[80]; int i = 0;
+    if (!f) return 0;
+    memset(&page, 0, sizeof page); page.percent = -1;
+    for (; i < 5 && fgets(t, sizeof t, f); i++) {
+        t[strcspn(t, "\r\n")] = 0;
+        if (i == 0) snprintf(page.title, sizeof page.title, "%s", t);
+        else if (i == 1) page.percent = atoi(t);
+        else snprintf(page.line[i - 2], sizeof page.line[0], "%.71s", t);
+    }
+    fclose(f);
+    return i > 0;
+}
+static void page_show(unsigned n)
+{
+    page_scene();
+    pnd_vr2_list_init((int)(n & 1));
+    pnd_vr2_ta(ta_w, ta_n * 4);
+    pnd_vr2_render((int)(n & 1), 0);
+    pnd_vr2_wait();
+    if (getenv("PND_VR2_SHOT") && getenv("PND_TADUMP_DIR")) {        /* (tests: with 0 in that list the page was saved as the game's picture 0) */
+        char a[512], b[512];
+        snprintf(a, sizeof a, "%s/vr2shot_0.raw", getenv("PND_TADUMP_DIR")); snprintf(b, sizeof b, "%s/vr2shot_page%d.raw", getenv("PND_TADUMP_DIR"), page.percent);
+        rename(a, b);
+    }
+}
+static void page_loop(pnd_dev *dv, const char *name)
+{
+    uint32_t inpos = UINT32_MAX; unsigned n = 0;
+    dev_input_pressed(dv, &inpos);
+    for (double since = now_s(); page_read(name); usleep(100000)) {
+        page_show(n++);
+        if (page.percent >= 0) since = now_s(), dev_input_pressed(dv, &inpos);
+        else if (dev_input_pressed(dv, &inpos) || now_s() - since > 60) break;
+    }
+}
+
 int pnd_splash(void)
 {
-    if (!wanted() || !pnd_vr2_on())
+    const char *const prep = getenv("PND_PREPARE"), *const load = getenv("PND_LOADING");
+    if (!pnd_vr2_on()) {
+        if (prep) _exit(0);
+        return 0;
+    }
+    const int anim = !prep && wanted();
+    if (!anim && !prep && !(load && *load))
         return 0;
     pnd_dev *dv = pnd_vr2_dev();
     if (!dv)
@@ -876,14 +950,15 @@ int pnd_splash(void)
     }
 
     const char *still = getenv("PND_SPLASH_AT");
+    uint32_t inpos; double t0 = now_s(); float skip_t = -1; unsigned frames = 0;
     pnd_vr2_hold(1);
+    if (prep) { page_loop(dv, prep); _exit(0); }
+    if (!anim) goto loading;
     if (!still)
         snd_open();
-    uint32_t inpos = UINT32_MAX;
+    inpos = UINT32_MAX;
     dev_input_pressed(dv, &inpos);
-    const double t0 = now_s();
-    float skip_t = -1;
-    unsigned frames = 0;
+    t0 = now_s();
     for (;;) {
         float t = (float)(now_s() - t0);
         if (skip_t < 0 && dev_input_pressed(dv, &inpos))
@@ -913,6 +988,12 @@ int pnd_splash(void)
     }
     if (snd_fd >= 0)
         close(snd_fd), snd_fd = -1;
+loading:
+    if (load && *load) {
+        memset(&page, 0, sizeof page); page.percent = -1;
+        snprintf(page.title, sizeof page.title, "%s", load); snprintf(page.line[0], sizeof page.line[0], "Loading...");
+        page_show(0);
+    }
     pnd_vr2_hold(0);
 
     for (unsigned i = 0; i < sizeof splash_regs / sizeof splash_regs[0]; i++)

@@ -1,4 +1,4 @@
-/* von_kernel.c (Virtual-On, 2026-12-27): the four loops of the game's 3D routines that take most of a fight's frame, in C
+/* von_kernel.c (2026-12-27): the four loops of the game's 3D routines that take most of a fight's frame, in C
    written by hand after the SH-4's text, with its arithmetic and its results:
 
      0C024780  a model's points: turned, projected, lit                            (von_k_024780)
@@ -39,7 +39,7 @@ void pvr_ta_plain_sent(u32 n);
 int pvr_ta_raw_on(void);
 unsigned char *pnd_vr2_ta_next(u32 *room);
 void pnd_vr2_ta_wrote(u32 n, u32 dropped);
-/* The Dreamcast version (dcvo/, 2026-12-28) has the same library: its code and data lie 0xEBA0 lower (tools/samecode.py), but for the light's routine and the one that
+/* The Dreamcast version (hotd/, 2026-12-28) has the same library: its code and data lie 0xEBA0 lower (tools/samecode.py), but for the light's routine and the one that
    draws a part; its strips' colours are worked out by the same steps in another order, and the shine's power in a loop. G: an arcade address in the program at hand */
 #ifdef PORT_DC
 #define G(a) ((a) - 0xEBA0u + 0x80000000u)

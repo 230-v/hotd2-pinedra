@@ -1,0 +1,9 @@
+size 812268
+prg0 8c183096e51371a0
+prg1 a91fd2fec7869c04
+boss0 2778bc4dbe29a7b6
+boss1 5a939d2c41a1d23f
+boss2 547cd6aa57982a43
+boss3 8d213c26eb11b1c6
+boss4 4da31ea429bd024f
+boss5 5b3ba5c225599f1e

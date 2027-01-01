@@ -1,0 +1,36 @@
+# The release page of each releases/TAG.md (its first line is the title). For the newest one, the programs are built here from this source, without any game files, and published
+# only if they are, to the last bit, the ones that were tested on a MiSTer (releases/TAG.sha256).
+name: release
+on:
+  push:
+    branches: [main]
+    paths: ['releases/*.md']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: |
+          tag=$(ls releases/*.md | sort -V | tail -n 1 | xargs basename -s .md)
+          echo "tag=$tag" >> "$GITHUB_ENV"
+          ./make.sh "${tag#v}"
+          sha256sum hotd/build/native/hotd.mister hotdarc/build/native/hotdarc.mister
+          sha256sum -c "releases/$tag.sha256"
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for f in releases/*.md; do
+            t=$(basename "$f" .md); pre=
+            case $t in *beta*) pre=--prerelease ;; esac
+            title=$(sed -n '1s/^# //p' "$f"); sed '1,2d' "$f" > notes.md
+            if gh release view "$t" > /dev/null 2>&1; then gh release edit "$t" --title "$title" --notes-file notes.md; continue; fi
+            if [ "$t" = "$tag" ]; then
+              z="hotd2-mister-${t#v}.zip hotd2-pinedra-${t#v}.tar.gz"; sha256sum $z > SHA256SUMS
+              gh release create "$t" --verify-tag $pre --title "$title" --notes-file notes.md $z SHA256SUMS
+            else gh release create "$t" --verify-tag $pre --title "$title" --notes-file notes.md; fi
+          done

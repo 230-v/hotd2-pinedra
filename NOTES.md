@@ -4,15 +4,14 @@
 - Start: without a save three START presses (create the save, saved, warning), with a save two. The messages come every time: skip them in the port.
 - Then START in the opening, START at the title, START on "Arcade mode".
 - Waiting loop: 0C01B78A-0C01B794 called from 0C01B892-0C01B898 (512 polls of the byte 0C1E54FC); idle.txt.
-- Work, opening and demos (tools of ../Virtual-On/port, interpreter, real clock), 16,545 3D pictures: SH-4 instructions a picture less the waiting: median 0.53 M, 90 % 1.21, 99 % 2.13; FTRV median 6,462, 99 % 20,454. One picture per V-blank (60/s) nearly always.
-  (Dreamcast Virtual-On's fights: median 1.84, 99 % 3.98; another game's demo 1.36 / 2.05.) A few single pictures of 150-546 M are loading.
+- Work, opening and demos (interpreter, real clock), 16,545 3D pictures: SH-4 instructions a picture less the waiting: median 0.53 M, 90 % 1.21, 99 % 2.13; FTRV median 6,462, 99 % 20,454. One picture per V-blank (60/s) nearly always.
+  (another Dreamcast game's fights: median 1.84, 99 % 3.98; another game's demo 1.36 / 2.05.) A few single pictures of 150-546 M are loading.
 - Measuring player: PND_KEYS=600:8:8,1200:8:8,1800:8:8,2200:8:8,2500:8:8 PND_PLAY=2700 PND_PLAY_KIND=h reaches Arcade mode and shoots (sweeps, does not aim). Other timings end in the demos: check the pictures.
 - Real play (Arcade mode, chapter 1 until Continue?, renders 2900-6900 of measure/frames_arcade_play.csv, pictures checked): median 1.09 M, 90 % 1.41, 99 % 2.09; FTRV 15,398 / 26,105; 2 of 4,001 over one V-blank (loading). One chapter's first half only.
-- Port: ../Virtual-On/port/hotd (links to the shared runtime; PORT_HOTD2 in game.h). 2026-12-29: first PC build, everything interpreted: the card messages, saving (hotd/save/vmu.bin), whole opening, title and demo's start look right (`./hotd/run.sh --seconds 100 --keys 400:S,800:S,1200:S --screenshot-every 150 out/c`). No sound heard (no sound output there). Not on the MiSTer yet.
+- Port: hotd/ (links to the shared runtime; PORT_HOTD2 in game.h). 2026-12-29: first PC build, everything interpreted: the card messages, saving (hotd/save/vmu.bin), whole opening, title and demo's start look right (`./hotd/run.sh --seconds 100 --keys 400:S,800:S,1200:S --screenshot-every 150 out/c`). No sound heard (no sound output there). Not on the MiSTer yet.
 - Next: record functions (SH4_PROF, tools/funcs.py), translate (von_tr.py), compare with the interpreter, build for the MiSTer; skip the card messages; Arcade mode in the port; sound.
 - Arcade: the player's hotd2.zip in arcade/: all 21 game parts match MAME 0.289's hotd2 (USA). Its own BIOS (hod2bios.zip) is separate; see what was missing below.
 - Dreamcast code modules: PRG.AFS holds two (515,744 and 52,988 bytes), hotd/tr/prg0.bin, prg1.bin; loaded about 0C430000-0C4C0000 by their pointers (exact place: not yet known). The recorder (SH4_PROF) reached only 4 MB: widened to 16.
-- Arcade set complete 2026-12-29: hod2bios.zip (5 BIOS versions, both EEPROMs) and gunsense.zip added by the user; all match MAME 0.289. Dreamcast version first.
 - The modules lie at 0C42E180, one at a time: prg1 at start (card messages), prg0 the game. 0C023D48 starts loading one; their first address is called when it is there (0C01F504). The game's own addresses are 0C (as the arcade games), so all bases are 0C010000.
 - Translated (2026-12-29): main 2,512 functions, prg0 1,067, prg1 132, 317 entries from a run's misses; Arcade mode to the garden on the PC, pictures right. Sound program: only words that ran more than 50 times in two runs (blank RAM ran up to 28 times).
 - To see: sound translated? the check against the interpreter (hotd/check.sh); MiSTer: hotd/mister/ prepared, nothing sent.
@@ -43,7 +42,6 @@
 - Only the first streets and the library were measured. Installed: md5 e2d2e55283704cb7336daae8a313fdf4.
 
 ## 2026-12-29, night: building at the install (so that a release holds none of Sega's translated code)
-- The user's limit: about a minute at the install. More is unacceptable.
 - Compiling the 44 translated units with clang-16: 212 s of CPU on the PC (Ryzen 9850X3D), up to 366 MB a unit; O1 without profile 141 s. So not on the MiSTer (2 x 800 MHz, about 330 MB free). Ruled out.
 - Debian bullseye's clang-16 for armhf does start on the MiSTer (glibc 2.31; needs libzstd, icu, xml2 beside it), if it is ever wanted.
 - Left to try: a translator of our own that writes ARM code directly from the player's disc, without a C compiler.
@@ -57,14 +55,13 @@
 - Any new Dreamcast game with this library ("AM2/AICAsoundDrv", banks "DTPK") needs its own GAME_SOUND_WAIT. To check: PORT_DEBUG_KEYON=1 and count "keyon"; PND_ARM_PROF=FILE writes FILE.ram, look for DTPK at 10000.
 
 ## Sound smoothing (2026-12-29)
-- aica.c: samples are interpolated as the real chip does (`between`), on for this game, off for Virtual-On unless PND_AICA_LINE=1. No loss of speed on the MiSTer (chapters 1 and 2).
+- aica.c: samples are interpolated as the real chip does (`between`), on for this game, off for others unless PND_AICA_LINE=1. No loss of speed on the MiSTer (chapters 1 and 2).
 
 ## Chapter select, tests, speeds (2026-12-29)
 - `HOTD_STAGE=1..6`, or the OSD line "Start at chapter" (osd.txt), read when a new game starts (day_kernel.c von_k_01babc). The crosshair is hidden in films (byte 0C2786D0 == 4).
 - hotd/tests/: chapter.sh N (lives kept full), two_players.sh, sheet.py, listen.py. Memory: lives 0C27A5CE, chapter 0C2786C0 (0-5).
 - Speeds with the new recording, pictures a second in play: chapter 1 56-58, but 38 at the axe zombies (graphics core 19 ms); 2 57-59; 3 56-59; 4 55-57, one scene 43; 5 57-59; 6 38-54 (core and game).
 - The memory card messages come only at the very first start and go away by themselves. The disc has no title or menu tune: silence there is right.
-- `~/Pinedra/Virtual-On/port2`: second working copy, for work on the PC while the MiSTer is tested from port/. Bring only wanted changes back.
 
 ## Cheats in the OSD, and the last speed work (2026-12-30, night)
 
@@ -76,7 +73,7 @@
 - **Compressed textures' level choice** (`von_mips.c`, D adjust 4 for this game; VON_MIPS_DVQ): chapter 1's axe zombies 30-38 -> 55-57 pictures a second.
 - **Overlap** (`PND_VR2_OVERLAP`, 6000 us here): the core draws chapter 6's blade fight in 6 to 9 ms but ended 17 to 19 after STARTRENDER; the game now goes on meanwhile. Late pictures because of the core: 0 in chapters 1, 4, 6; no write into texture memory had to wait. What is left there is the game's own time (lists ready 18 to 24 ms in the worst moments: 43-52 pictures a second; chapter 4's one scene 45).
 - `gpu_variants2.py` (tools/sim): variants of saved pictures for the core's time. `hotd/tests/long_play.py`: random input for long runs.
-- **Later: input delay** (user, 2026-12-30, from github.com/kuzearcade/MidasPinedra docs/sdk-request-refresh-timing.md: a request to the SDK for refresh times, so that a game reads its controls as late as it can). Not needed for our runtime, which can read the core's refresh count itself. To do after the slow spots: measure press/aim to picture here, then try reading the controls later in light scenes. For a port on the GL driver (Trails): see whether the request was accepted.
+- **Later: input delay** (2026-12-30, from github.com/kuzearcade/MidasPinedra docs/sdk-request-refresh-timing.md: a request to the SDK for refresh times, so that a game reads its controls as late as it can). Not needed for our runtime, which can read the core's refresh count itself. To do after the slow spots: measure press/aim to picture here, then try reading the controls later in light scenes. For a port on the GL driver (Trails): see whether the request was accepted.
 
 ## Boss programs, chapter averages, lamps (night of 2026-12-30)
 - Six more programs (second AFS of the disc) are loaded beside prg0 at 0C4AC0C0, one a boss: hotd/tr/boss0-5, "sub" in hotd/port/tr.json; found again at every load
@@ -112,3 +109,10 @@
 - OSD: Video first, then our lines and pages (gun calibration on its own, chapter choice under Cheats), "Reset game" last (`game/mister/osd_put.py`); the program ends with 9 and run.sh starts it again. Not yet tried on the MiSTer by hand.
 - build_arm.sh copies `translator/rt/*.c` only with -t.
 - `hotd/tests/middle.py`: shots about the middle of the picture (`shooting.txt`'s crosshair gets stuck in a corner).
+
+## 2027-01-01: the built-in translator, the memory card, the cheat that unlocks everything
+
+- The program holds none of the game's code any more: sh4_jit.c translates it while it runs (about 75 ms in all at the start of chapter 1). Save states of the older program load.
+- A new or much-changed scene can still stop for a third of a second to a second and a half while the game unpacks it; the same as with the code translated beforehand.
+- The memory card is a raw VMU image. 19 saves from real consoles were looked at, US ones put on a card: the game takes them (free play, all items). The save: 0xE00 bytes, its data at 0x680; a fresh save's header says 1,920 bytes of data, a later one's 384: the game's own doing, and its check sum covers just as many.
+- The table at 0x0C279614 in memory is that data. At 0x5A5 the credits (0xFF: free play), at 0x5A9 twenty medals of 0 to 5, at 0x5BD the 33 kinds of items, at 0x5DE the extras' bits. "Unlock Everything" holds the last three full while it is on; what goes to the card keeps the player's own (dc_maple.c, un_).

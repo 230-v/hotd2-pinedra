@@ -17,6 +17,12 @@ int sh4_ov_id;
 const char *sh4_ov_name(int id) { (void)id; return "-"; }
 int sh4_ov_at(u32 pc) { (void)pc; return 0; }
 #endif
+#if __has_include("sh4_jit_blocks.h") && !defined(GAME_BLOCK_AT)     /* the same, the code made while the game runs (sh4_jit.c) */
+#include "sh4_tr.h"
+int sh4_ov_id;
+const char *sh4_ov_name(int id) { (void)id; return "-"; }
+int sh4_ov_at(u32 pc) { (void)pc; return 0; }
+#endif
 #if __has_include("sh4_tr_blocks.h") && defined(GAME_BLOCK_AT)
 #include "sh4_tr.h"
 #include "sh4_tr_blocks.h"                       /* sh4_tr_blocks[]: name, map, functions, count, verify */
@@ -126,6 +132,75 @@ void von_blocks_state(void)
 #endif
         }
     fprintf(stderr, "state: code blocks: %s %s\n", sh4_ov_name(sh4_ov_id), name[1]);
+}
+#endif
+#elif defined(GAME_BLOCK_AT) && __has_include("sh4_jit_blocks.h")
+/* the code is made while the game runs (sh4_jit.c): here only which block it is, by a sum of its beginning, for those who ask by name */
+#include "sh4_tr.h"
+#include "sh4_jit_blocks.h"                      /* sh4_jit_blocks[]: name, sum */
+int sh4_ov_id;
+static int loading;
+static unsigned long long sum_(u32 at, u32 n) { unsigned long long h = 0xCBF29CE484222325ull; const uint32_t *q = (const uint32_t *)(uintptr_t)(at | 0x80000000u); for (unsigned i = 0; i < n / 4; i++) h = (h ^ q[i]) * 0x100000001B3ull; return h; }
+const char *sh4_ov_name(int id) { return id ? sh4_jit_blocks[id - 1].name : "-"; }
+#ifdef GAME_SUB_AT
+/* a program beside the block (above): which one it is, as its place among the known ones (the interpreter's numbers: 1 is the first whose name begins with "boss") */
+int von_sub_on; static int sub_asked;
+static int sub_first(void) { int i = 0; while (i < (int)(sizeof sh4_jit_blocks / sizeof sh4_jit_blocks[0]) && __builtin_strncmp(sh4_jit_blocks[i].name, GAME_SUB_NAME, sizeof GAME_SUB_NAME - 1)) i++; return i; }
+void von_sub_gone(void) { von_sub_on = sub_asked = 0; sh4_jit_sub_gone(); }
+void von_sub_find(void)
+{
+    if (von_sub_on || sub_asked) return;
+    sub_asked = 1;
+    const unsigned long long h = sum_(GAME_SUB_AT, SH4_JIT_SUB_SUM); const int f = sub_first();
+    for (int i = f; i < (int)(sizeof sh4_jit_blocks / sizeof sh4_jit_blocks[0]); i++) if (sh4_jit_blocks[i].sum == h) von_sub_on = i - f + 1;
+    if (getenv("VON_BLOCKS")) fprintf(stderr, PORT_NAME ": beside it %s\n", von_sub_on ? sh4_jit_blocks[f + von_sub_on - 1].name : "a program not known");
+}
+#endif
+int sh4_ov_at(u32 pc) { (void)pc; return sh4_ov_id; }
+const char *von_block_name(void) { return sh4_ov_id ? sh4_jit_blocks[sh4_ov_id - 1].name : ""; }
+int von_block_is_title(void) { return !__builtin_strncmp(von_block_name(), "ZOPEN", 5); }
+int von_block_is_game(void) { return !__builtin_strncmp(von_block_name(), "ZGAME", 5); }
+extern unsigned long von_n_blocks, port_frames;
+void von_block_event(u32 at)
+{
+#ifdef GAME_SUB_AT                               /* (LOADED is an address of the module's own there, called many times a second) */
+    if (at != GAME_BLOCK_LOADER && !loading) return;
+#endif
+    von_n_blocks++;
+    sh4_jit_gone();
+#ifdef GAME_SUB_AT
+    von_sub_on = sub_asked = 0;
+#endif
+    if (at == GAME_BLOCK_LOADER) { sh4_ov_id = 0; loading = 1; return; }
+    if (!loading) return;
+    const unsigned long long h = 
+#ifdef GAME_SUB_AT
+        sum_(GAME_BLOCK_LOADED, SH4_JIT_SUM);    /* (where the modules themselves begin) */
+#else
+        sum_(GAME_BLOCK_AT, SH4_JIT_SUM);
+#endif
+    for (unsigned i = 0; i < sizeof sh4_jit_blocks / sizeof sh4_jit_blocks[0]; i++) if (sh4_jit_blocks[i].sum == h) sh4_ov_id = (int)i + 1;
+    loading = 0;
+    if (getenv("VON_BLOCKS")) fprintf(stderr, PORT_NAME ": frame %lu: code block %s\n", port_frames, sh4_ov_id ? von_block_name() : "not known");
+}
+#ifdef PORT_STATES
+void st_do(void *p, uint32_t n);
+int st_loading(void);
+void von_blocks_state(void)                      /* (as below: by name, so that states go from one kind of build to the other) */
+{
+    char name[2][32] = { "", "" }; int l = loading;
+    snprintf(name[0], 32, "%s", von_block_name());
+#ifdef GAME_SUB_AT
+    if (von_sub_on) snprintf(name[1], 32, "%s", sh4_jit_blocks[sub_first() + von_sub_on - 1].name);
+#endif
+    st_do(name, sizeof name); st_do(&l, sizeof l);
+    if (!st_loading()) return;
+    loading = l; sh4_ov_id = 0; sh4_jit_gone();
+    for (unsigned i = 0; name[0][0] && i < sizeof sh4_jit_blocks / sizeof sh4_jit_blocks[0]; i++) if (!__builtin_strcmp(sh4_jit_blocks[i].name, name[0])) sh4_ov_id = (int)i + 1;
+#ifdef GAME_SUB_AT
+    von_sub_on = sub_asked = 0;
+    for (int f = sub_first(), i = f; name[1][0] && i < (int)(sizeof sh4_jit_blocks / sizeof sh4_jit_blocks[0]); i++) if (!__builtin_strcmp(sh4_jit_blocks[i].name, name[1])) von_sub_on = i - f + 1;
+#endif
 }
 #endif
 #else

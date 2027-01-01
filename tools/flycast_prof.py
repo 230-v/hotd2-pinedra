@@ -123,7 +123,7 @@ static void pndSavePicture(u32 n)
 ('#include "hw/pvr/pvr_mem.h"\n','#include "hw/pvr/pvr_mem.h"\n#include "hw/sh4/sh4_mem.h"\n')])
 sub('core/hw/sh4/sh4_interpreter.h',[("CPU_RATIO = 8;","CPU_RATIO = 1; // PND_PROF: the real clock, not an eighth of it")])
 # PND_KEYS=RENDER:HEXKEYS:LENGTH,...: buttons held (1 C 2 B 4 A 8 START 10 up 20 down 40 left 80 right 200 Y 400 X 10000 right trigger 20000 left), before PND_PLAY takes over
-# PND_PLAY_KIND=d: the Dreamcast Virtual-On's pad, no START; r: a race, accelerator held
+# PND_PLAY_KIND=d: another Dreamcast game's pad, no START; r: a race, accelerator held
 # PND_PLAY=N: from render N on, a player who mashes: START and the trigger until in a fight, then pseudo-random sticks and weapons (the same every run)
 sub('core/hw/pvr/Renderer_if.cpp',[("static void pndProfile()\n","""#include "input/gamepad_device.h"
 static void pndPlay()
@@ -156,7 +156,7 @@ static void pndPlay()
 	}
 	if (from == 0 || n < from)
 		return;
-	if (*kind == 'd') { // the Dreamcast Virtual-On: no START (it pauses)
+	if (*kind == 'd') { // another Dreamcast game: no START (it pauses)
 		if (n % 12 == 0) {
 			rnd = rnd * 1103515245 + 12345;
 			const u32 r = rnd >> 8;

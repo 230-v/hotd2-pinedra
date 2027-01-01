@@ -1,0 +1,2 @@
+# function starts: F address size name
+F 0c020000 4 hotdarc_entry

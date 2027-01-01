@@ -36,7 +36,7 @@ import zlib
 
 args = sys.argv[1:]
 opts = {'--units': '16', '--shdis': None, '--entries': None, '--tag': '', '--first': '0', '--locals': None}
-# --tag T --first N (Virtual-On): one image of several: its names carry T (tr_T_<address>, sh4_tr_map_T ...), its units are
+# --tag T --first N : one image of several: its names carry T (tr_T_<address>, sh4_tr_map_T ...), its units are
 # numbered from N on, and OUT_DIR keeps the other images' files
 only = []
 pos = []
@@ -323,7 +323,7 @@ def cname(a):
 
 def written(op):
     """what the instruction writes: (r, fr, xf, scalars). A pair move's registers are counted with the single's (the mode
-    may be either). Virtual-On, 2026-12-27: exact, so that a function's exit stores what it changed and no more"""
+    may be either). another game, 2026-12-27: exact, so that a function's exit stores what it changed and no more"""
     hi, n, m, lo4, lo8 = op >> 12, (op >> 8) & 15, (op >> 4) & 15, op & 15, op & 255
     r, fr, xf, sc = set(), set(), set(), set()
     if hi == 0:
@@ -573,7 +573,7 @@ for a in order:
         files.append(cur); cur, acc = [], 0
 if cur:
     files.append(cur)
-# --locals LO-HI (Virtual-On): the functions of these addresses in units of their own (three), with the registers in locals
+# --locals LO-HI : the functions of these addresses in units of their own (three), with the registers in locals
 hot = set()
 if opts['--locals']:
     a_, b_ = (int(x_, 16) for x_ in opts['--locals'].split('-'))

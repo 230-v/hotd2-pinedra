@@ -823,12 +823,3 @@ u16 cryptoDecrypt()
 	return (base[1] << 8) | base[0];	// Swapping the bytes now
 }
 
-#ifdef PORT_VOARC                                /* save states (state.c): a stream read half */
-void st_do(void *p, unsigned n);
-void naomi_cipher_state(void)
-{
-    st_do(&cryptoKey, 4); st_do(&cryptoSubKey, 4); st_do(&cryptoAddr, 4); st_do(&cryptoReady, 1); st_do(&bufferBit, 4); st_do(&bufferBit2, 4); st_do(&dec_hist, 2); st_do(&dec_header, 4);
-    st_do(&buffer_pos, 4); st_do(&line_buffer_pos, 4); st_do(&line_buffer_size, 4); st_do(&done_compression, 1); st_do(&block_pos, 4); st_do(&block_size, 4); st_do(&block_numlines, 4);
-    st_do(&buffer2a, 2); st_do(buffer2, sizeof buffer2); st_do(buffer, sizeof buffer); st_do(line_buffer, sizeof line_buffer); st_do(line_buffer_prev, sizeof line_buffer_prev);
-}
-#endif

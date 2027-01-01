@@ -1,4 +1,4 @@
-/* dc_stubs.c: what the shared runtime asks of the arcade version's own parts, for the Dreamcast version (dcvo/) */
+/* dc_stubs.c: what the shared runtime asks of the arcade version's own parts, for the Dreamcast version */
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>

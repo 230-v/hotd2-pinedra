@@ -121,6 +121,18 @@ int aim_osd(const char *name)
     if (!pnd_vr2_osd || !osd_line(name, &bit, &bits) || bits < 1) return -1;
     return (int)(pnd_vr2_osd(0) >> bit & ((1u << bits) - 1));
 }
+/* a line that is an action: 1 once for each time it is chosen */
+int aim_osd_pressed(const char *name)
+{
+    static struct { const char *name; int bit; uint64_t was; } a[8]; int i = 0, bits;
+    if (!pnd_vr2_osd) return 0;
+    for (; i < 8 && a[i].name && strcmp(a[i].name, name); i++) ;
+    if (i == 8) return 0;
+    const uint64_t now = pnd_vr2_osd(1);
+    if (!a[i].name) { a[i].name = name, a[i].was = now; if (!osd_line(name, &a[i].bit, &bits)) a[i].bit = -1; }
+    const int hit = a[i].bit >= 0 && (now ^ a[i].was) >> a[i].bit & 1; a[i].was = now;
+    return hit;
+}
 /* the player has the console's own controller: chosen, or "auto" without a light gun (AIM_TEST's made-up stick needs the layer) */
 int aim_as_pad(int p)
 {
@@ -317,17 +329,19 @@ static void box(float x0, float y0, float x1, float y1)
     const uint32_t z = bits(10000.0f), w[16] = { 7u << 29 | 1u << 28, bits(x0), bits(y0), z, bits(x1), bits(y0), z, bits(x1), bits(y1), z, bits(x0), bits(y1), 0, 0, 0, 0 };
     pvr_ta_write32(w), pvr_ta_write32(w + 8);
 }
-static void letters(float y, const char *t)              /* in the middle of the line; capitals, 5 x 7, columns from the left, bit 0 the top */
+static void letters(float y, const char *t)              /* in the middle of the line; letters and 1 to 4, 5 x 7, columns from the left, bit 0 the top */
 {
     static const uint8_t F[26][5] = { {126,17,17,17,126}, {127,73,73,73,54}, {62,65,65,65,34}, {127,65,65,34,28}, {127,73,73,73,65}, {127,9,9,9,1}, {62,65,73,73,122}, {127,8,8,8,127},
         {0,65,127,65,0}, {32,64,65,63,1}, {127,8,20,34,65}, {127,64,64,64,64}, {127,2,12,2,127}, {127,4,8,16,127}, {62,65,65,65,62}, {127,9,9,9,6}, {62,65,81,33,94}, {127,9,25,41,70},
-        {70,73,73,73,49}, {1,1,127,1,1}, {63,64,64,64,63}, {31,32,64,32,31}, {63,64,56,64,63}, {99,20,8,20,99}, {7,8,112,8,7}, {97,81,73,69,67} }, N[2][5] = { {0,66,127,64,0}, {66,97,81,73,70} };
+        {70,73,73,73,49}, {1,1,127,1,1}, {63,64,64,64,63}, {31,32,64,32,31}, {63,64,56,64,63}, {99,20,8,20,99}, {7,8,112,8,7}, {97,81,73,69,67} },
+        N[4][5] = { {0,66,127,64,0}, {98,81,73,73,70}, {34,65,73,73,54}, {24,20,18,127,16} },
+        L[26][5] = { {32,84,84,84,120}, {127,72,68,68,56}, {56,68,68,68,32}, {56,68,68,72,127}, {56,84,84,84,24}, {8,126,9,1,2}, {24,164,164,164,124}, {127,8,4,4,120}, {0,68,125,64,0}, {64,128,132,125,0}, {127,16,40,68,0}, {0,65,127,64,0}, {124,4,24,4,120}, {124,8,4,4,120}, {56,68,68,68,56}, {252,36,36,36,24}, {24,36,36,36,252}, {124,8,4,4,8}, {72,84,84,84,32}, {4,63,68,64,32}, {60,64,64,32,124}, {28,32,64,32,28}, {60,64,48,64,60}, {68,40,16,40,68}, {28,160,160,160,124}, {68,100,84,76,68} };
     float x = 320 - (float)strlen(t) * 6;
     for (; *t; t++, x += 12) {
-        const uint8_t *g = *t >= 'A' && *t <= 'Z' ? F[*t - 'A'] : *t == '1' || *t == '2' ? N[*t - '1'] : 0;
-        for (int c = 0; g && c < 5; c++) for (int r = 0; r < 7; r++) if (g[c] >> r & 1) {
+        const uint8_t *g = *t >= 'A' && *t <= 'Z' ? F[*t - 'A'] : *t >= '1' && *t <= '4' ? N[*t - '1'] : *t >= 'a' && *t <= 'z' ? L[*t - 'a'] : 0;
+        for (int c = 0; g && c < 5; c++) for (int r = 0; r < 8; r++) if (g[c] >> r & 1) {
             const int from = r;
-            while (r < 6 && g[c] >> (r + 1) & 1) r++;
+            while (r < 7 && g[c] >> (r + 1) & 1) r++;
             box(x + (float)c * 2, y + (float)from * 2, x + (float)c * 2 + 2, y + (float)r * 2 + 2);
         }
     }
@@ -337,16 +351,24 @@ static void cross(float x, float y, float s)
     box(x - 1, y - s, x + 1, y - s / 3), box(x - 1, y + s / 3, x + 1, y + s), box(x - s, y - 1, x - s / 3, y + 1), box(x + s / 3, y - 1, x + s, y + 1), box(x - 1, y - 1, x + 1, y + 1);
 }
 /* the OSD's line "reset" (any game's osd.txt): the program ends with 9 and its start script starts it again. RESET_AT=N: at picture N, for tests */
+int dc_card_flush(void) __attribute__((weak)); void dc_card_lines(void) __attribute__((weak));      /* (dc_maple.c) */
 static void reset_line(void)
 {
-    static int bit, bits, have = -1; static uint64_t was; static unsigned long at;
+    if (dc_card_lines) dc_card_lines();
+    static int bit, bits, have = -1, region, clock; static uint64_t was; static unsigned long at;
     if (have < 0) {
-        const char *e = getenv("RESET_AT"); at = e ? strtoul(e, 0, 10) : 0;
+        const char *e = getenv("RESET_AT"); region = pnd_vr2_osd ? aim_osd("region") : -1, clock = pnd_vr2_osd ? aim_osd("clock") : -1;      /* (a game that has the line reads it at its start only) */ at = e ? strtoul(e, 0, 10) : 0;
         have = pnd_vr2_osd && osd_line("reset", &bit, &bits);
         if (have) was = pnd_vr2_osd(1);
     }
     const uint64_t now = have ? pnd_vr2_osd(1) : 0;
-    if ((have && (now ^ was) >> bit & 1) || (at && port_frames == at)) { fprintf(stderr, "reset: chosen in the OSD at picture %lu\n", port_frames); fflush(0); _exit(9); }
+    if ((have && (now ^ was) >> bit & 1) || (at && port_frames == at)) { fprintf(stderr, "reset: chosen in the OSD at picture %lu\n", port_frames); fflush(0); if (dc_card_flush) dc_card_flush(); _exit(9); }
+    if (region >= 0 && aim_osd("region") != region) { fprintf(stderr, "reset: another region at picture %lu\n", port_frames); fflush(0); if (dc_card_flush) dc_card_flush(); _exit(9); }
+    if (clock >= 0 && aim_osd("clock") != clock) {      /* the processor's clock, while the game goes on: the start script sees /tmp/pnd_clock and sets it */
+        static const int mhz[4] = { 1000, 800, 1200, 1000 }; const int n = mhz[(clock = aim_osd("clock")) & 3]; FILE *f = fopen("/tmp/pnd_clock.new", "w");
+        if (f) fprintf(f, "%d\n", n), fclose(f), rename("/tmp/pnd_clock.new", "/tmp/pnd_clock");
+        fprintf(stderr, "clock: %d MHz chosen in the OSD at picture %lu\n", n, port_frames);
+    }
     was = now;
 }
 #ifdef PORT_STATES
@@ -404,7 +426,7 @@ void aim_draw(void)
         colour(0xA0000000u), cross(q->x + 1, q->y + 1, 12), colour(C[p]), cross(q->x, q->y, 12);
     }
 #ifdef PORT_STATES
-    { const char *t = calib < 0 ? state_say() : 0; if (t) drew = 1, colour(0xFFFFFFFFu), letters(440, t); }
+    { const char *t = calib < 0 ? state_say() : 0; if (t) drew = 1, colour(0xFFFFFFFFu), letters(412, t); }     /* (another game's picture ends at line 448, and a television hides the last ones) */
 #endif
     if (drew) { static const uint32_t end[8]; pvr_ta_write32(end); }
 }

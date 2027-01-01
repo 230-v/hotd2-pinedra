@@ -1,4 +1,4 @@
-#if (defined(PORT_HOTD2) || defined(PORT_DCVO) || defined(PORT_VOARC)) && !defined(PORT_STATES)
+#if (defined(PORT_HOTD2A) || defined(PORT_HOTD2)) && !defined(PORT_STATES)
 #define PORT_STATES 1                            /* (as port.h: this file does not include it) */
 #endif
 #include "interp.h"
@@ -112,6 +112,9 @@ static u32 rd_other(u32 a, int sz)
     if (HOSTMEM(a)) p = (const void *)(uintptr_t)a;
     else {
         if (mmio(a)) return sz == 1 ? port_mmio_r8(a) : sz == 2 ? port_mmio_r16(a) : port_mmio_r32(a);
+#ifdef PORT_HOTD2A
+        if ((a & 0x1C000000u) == 0x04000000u) { extern void von_mips_read(u32 a); von_mips_read(a); }      /* (a piece of texture memory lent to the smaller copies) */
+#endif
         p = GA(a);
         /* a 32-bit ARM build: an address the game's C made is its window's (port.h port_hi: a store queue, an SH-4
            register); here it is the console's again */
@@ -127,6 +130,10 @@ static void wr_other(u32 a, int sz, u32 v)
     else {
         if (mmio(a)) { if (sz == 1) port_mmio_w8(a, (uint8_t)v); else if (sz == 2) port_mmio_w16(a, (uint16_t)v); else port_mmio_w32(a, v); return; }
         if (sz == 4 && a >> 26 == 0xE0000000u >> 26) { hw_sq_store(a, v); return; }   /* Pinedra (local, ct_shadow.py): a store queue's word */
+#ifdef PORT_HOTD2A
+        /* (2026-12-30) textures stored by the program itself (a scene's, some megabytes at a time; not by DMA): not into a picture the core still draws (PND_OVERLAP), as pvr_vram_write has it */
+        if ((a & 0x1C000000u) == 0x04000000u) { extern void pnd_vr2_settle(void), pvr_vram_stored(u32 a); pnd_vr2_settle(); pvr_vram_stored(a); }
+#endif
         p = GA(a);
         if (!p) { if (port_lo(a) != a) { wr_other(port_lo(a), sz, v); return; } p = page0; }   /* (a window's address of the C's: see rd_other) */
     }
@@ -557,7 +564,7 @@ static void step(int in_slot)
         if (lo4 == 3 && m >= 8) { R[n] = x - 4; wr(R[n], 4, sh4_rbank[m - 8]); return; }
         if (lo4 == 7 && m >= 8) { u32 v = rd(x, 4); R[n] = x + 4; sh4_rbank[m - 8] = v; return; }
         if (lo8 == 0x4e) { c.spc = x; return; }
-        /* the status register and its saved copy to and from the stack (the Dreamcast's Virtual-On; the arcade's has none of them) */
+        /* the status register and its saved copy to and from the stack (another Dreamcast game; the arcade's has none of them) */
         if (lo8 == 0x03 || lo8 == 0x33 || lo8 == 0x43) { R[n] = x - 4; wr(R[n], 4, lo8 == 0x03 ? sr() : lo8 == 0x33 ? c.ssr : c.spc); return; }
         if (lo8 == 0x07 || lo8 == 0x37 || lo8 == 0x47) { u32 v = rd(x, 4); R[n] = x + 4; if (lo8 == 0x07) set_sr(v); else if (lo8 == 0x37) c.ssr = v; else c.spc = v; return; }
         if (lo8 == 0x02 || lo8 == 0x12 || lo8 == 0x22 || lo8 == 0x52 || lo8 == 0x62 || lo8 == 0x13 || lo8 == 0x23) {
@@ -692,6 +699,9 @@ int interp_safe_point_due(void)
     {
         u32 at = c.pc & 0x1FFFFFFFu;
         int w = at - GAME_WAIT_LO < GAME_WAIT_HI - GAME_WAIT_LO || at - GAME_WAIT_CALLBACK < GAME_WAIT_CALLBACK_N;
+#ifdef GAME_WAIT_ALSO
+        w |= GAME_WAIT_ALSO(at);
+#endif
 #ifdef GAME_WAIT_IF
         w = w && GAME_WAIT_IF;
 #endif
@@ -700,7 +710,7 @@ int interp_safe_point_due(void)
 #endif
         extern void pnd_guest_wait(int waiting);
         interp_wait_samples += w;
-        if (port_host_depth == 1) pnd_guest_wait(w);     /* Virtual-On: the wait asleep (pnd_speed.c) */
+        if (port_host_depth == 1) pnd_guest_wait(w);     /* another game: the wait asleep (pnd_speed.c) */
     }
 #endif
     if (prof_asked) {
@@ -715,7 +725,7 @@ int interp_safe_point_due(void)
         }
     }
     if (port_host_depth != 1) return 0;          /* host code the runtime must not interrupt is waiting on this call */
-#if defined(PORT_DC)
+#if defined(PORT_DC) || defined(PORT_HOTD2A)
     { extern void hw_due_now(void); hw_due_now(); }
 #endif
     { extern int hw_irq_ready(void); if (!hw_irq_ready()) return 0; }  /* (nothing to deliver: no state to save) */

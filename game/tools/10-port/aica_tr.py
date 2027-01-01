@@ -4,7 +4,7 @@ PROF: PND_ARM_PROF's file (addresses that ran) with PROF.ram beside it (sound RA
 falling through and by plain branches is translated; anything else is left to the interpreter, which hands back at any block's start.
 Each instruction is step_arm's meaning of it. The program in sound RAM is compared with this one before use (aica.c)."""
 import os, struct, sys
-# PORT_DC=1: the Dreamcast version's (dcvo/), port/runtime/aica_tr_dc.h
+# PORT_DC=1: the Dreamcast version's, port/runtime/aica_tr_dc.h
 OUT = os.environ['AICA_OUT'] if os.environ.get('AICA_OUT') else 'port/runtime/aica_tr_dc.h' if os.environ.get('PORT_DC') else 'port/runtime/aica_tr_von.h'
 ram = None; ran = set()
 for p in sys.argv[1:]:

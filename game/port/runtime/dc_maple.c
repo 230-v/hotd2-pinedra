@@ -1,7 +1,7 @@
 /* dc_maple.c (2026-12-28): a Dreamcast's Maple bus: a controller on port A with a memory card (VMU) in its first socket, one on port B when there is a second player.
    A list of frames in RAM is answered when the game starts it (SB_MDST), or at the V-blank when it asked for that (SB_MDTSEL); a frame: see
    naomi_maple.c. Written from the bus's behaviour, with Flycast's maple_devs.cpp read as the description of what the devices answer.
-   The card is vmu.bin in the save folder, 128 KB, blocks as the card holds them; made and formatted when it is not there.
+   The card: a file of 128 KB, blocks as the card holds them (card_open); made and formatted when it is not there.
    DC_KEYS2=FRAME:BUTTONS(hex):FRAMES,...: player 2's buttons, for tests (and the second controller is there).
    VO_PLAY=N, VO_PLAY_KIND=d: from render N the same player as tools/flycast_prof.py's. DC_MAPLE_LOG=N: the first N frames. */
 #include <stdio.h>
@@ -195,23 +195,135 @@ static void format_card(void)
     memcpy(root + 0x30, when, 8);
     for (int i = 0; i < 256; i++) w16(fat + 2 * i, i < 241 ? 0xFFFC : i == 241 || i >= 254 ? 0xFFFA : (unsigned)i - 1);
 }
-static void save_block(uint32_t at, uint32_t n)
+/* The card's file: written by a thread of its own, a moment after the game has finished saving (it writes a block in four parts; each part written by itself was four stops of the
+   game), whole, beside the old one and then in its place: no half card, whenever the power goes. At once with "Save VMU" in the OSD and before the program ends (dc_card_flush).
+   VMU_FILE: its place without ".bin" (the start script: saves/Dreamcast/NAME), VMU_SHARED: the card all games share, VMU_PICK: MiSTer's note of the file picked in the OSD
+   (config/NAME.s0). The OSD's lines: vmu (this game's card, the shared one, the picked file), vmusave. Raw images of 128 KB, as a VMU holds them and its tools and Flycast read them */
+#include <pthread.h>
+#include <unistd.h>
+#include <sys/stat.h>
+static pthread_mutex_t card_mx = PTHREAD_MUTEX_INITIALIZER; static volatile unsigned card_seq, card_done; static volatile long card_when; static volatile int card_told;
+int aim_osd(const char *) __attribute__((weak)), aim_osd_pressed(const char *) __attribute__((weak)); void osd_say(const char *) __attribute__((weak));
+static long ms_(void) { struct timespec w; clock_gettime(CLOCK_MONOTONIC, &w); return w.tv_sec * 1000l + w.tv_nsec / 1000000; }
+#ifdef PORT_HOTD2
+/* "Unlock Everything" (the user, 2027-01-01): House of the Dead 2's own table, 0C279614 and as written at 680h in its file: at 5A9h twenty medals (training and boss mode, 0 to 5), at 5BDh the
+   33 kinds of items in the car's trunk (0 to 99), at 5DEh the extras' bits. Set in memory every picture while the line is on; the card's file keeps the player's own (unlock_own), and they
+   come back when the line goes off. Free play is then for the player to choose in the game's own options */
+#define UN_AT 0x5A9u
+#define UN_N  0x36u                              /* 5A9h to 5DEh */
+static uint8_t un_own[UN_N]; static int un_on;
+static uint8_t *un_live(void) { return (uint8_t *)(uintptr_t)PORT_CANON(0x0C279614u + UN_AT); }
+static void un_full(uint8_t *t) { memset(t, 5, 20); memset(t + 20, 99, 33); t[53] |= 7; }
+/* the game's file on a card: where its byte k lies (0: no such file) */
+static uint8_t *un_file(uint8_t *c, unsigned k)
 {
-    FILE *f = fopen(card_path, "r+b");
-    if (!f) { f = fopen(card_path, "wb"); at = 0, n = sizeof card; }
-    if (!f) { static int said; if (!said++) fprintf(stderr, PORT_NAME ": cannot write %s\n", card_path); return; }
-    fseek(f, (long)at, SEEK_SET), fwrite(card + at, 1, n, f), fclose(f);
+    for (unsigned e = 253 * 512; e > 240 * 512; e -= 512) for (unsigned i = 0; i < 512; i += 32) {
+        const uint8_t *d = c + e + i;
+        if (d[0] != 0x33 || memcmp(d + 4, "HOD2DC_", 7)) continue;
+        unsigned b = d[2] | d[3] << 8;
+        for (unsigned n = k / 512; n && b < 200; n--) b = c[254 * 512 + 2 * b] | c[254 * 512 + 2 * b + 1] << 8;
+        return b < 200 ? c + b * 512 + k % 512 : 0;
+    }
+    return 0;
+}
+static void un_from_card(uint8_t *c)             /* the player's own, as the card has them; without a file a new player's: nothing but the first items */
+{
+    for (unsigned i = 0; i < UN_N; i++) { const uint8_t *p = un_file(c, 0x680 + UN_AT + i); un_own[i] = p ? *p : i == 23 || i == 27 || i == 36; }
+}
+static void un_to_card(uint8_t *c)               /* a copy on its way to the file: the player's own again, and the file's sum made new */
+{
+    uint8_t *h = un_file(c, 0x40); unsigned crc = 0;
+    if (!h) return;
+    for (unsigned i = 0; i < UN_N; i++) { uint8_t *p = un_file(c, 0x680 + UN_AT + i); if (p) *p = un_own[i]; }
+    const unsigned size = 0x80 + 512 * h[0] + (h[8] | h[9] << 8);
+    for (unsigned i = 0; i < size && i < 0xE00; i++) {
+        const uint8_t *p = un_file(c, i); crc ^= (i == 0x46 || i == 0x47 || !p ? 0u : *p) << 8;
+        for (int j = 0; j < 8; j++) crc = (crc & 0x8000 ? crc << 1 ^ 0x1021 : crc << 1) & 0xFFFF;
+    }
+    h[6] = (uint8_t)crc, h[7] = (uint8_t)(crc >> 8);
+}
+static void un_picture(void)
+{
+    static int asked = -1; extern unsigned long port_frames;
+    if (asked < 0) asked = getenv("HOTD_UNLOCK") ? atoi(getenv("HOTD_UNLOCK")) : 0;
+    const int on = asked || (aim_osd && aim_osd("unlock") > 0);
+    if (on && !un_on) { pthread_mutex_lock(&card_mx); if (port_frames < 300 || getenv("STATE_LOAD")) un_from_card(card); else memcpy(un_own, un_live(), UN_N); un_on = 1; pthread_mutex_unlock(&card_mx); }
+    if (!on && un_on) { pthread_mutex_lock(&card_mx); memcpy(un_live(), un_own, UN_N); un_to_card(card); un_on = 0; pthread_mutex_unlock(&card_mx); }
+    if (on && port_frames > 120) un_full(un_live());
+}
+#endif
+int dc_card_flush(void)                          /* 1: it is on the card; 0: it could not be written */
+{
+    static uint8_t copy[sizeof card]; char t[1300]; int ok = 1;
+    pthread_mutex_lock(&card_mx);
+    const unsigned n = card_seq;
+    if (n != card_done) {
+        memcpy(copy, card, sizeof copy);
+#ifdef PORT_HOTD2
+        if (un_on) un_to_card(copy);
+#endif
+        snprintf(t, sizeof t, "%s.new", card_path);
+        FILE *f = fopen(t, "wb");
+        ok = f && fwrite(copy, 1, sizeof copy, f) == sizeof copy && !fflush(f) && !fsync(fileno(f));
+        if (f) ok = !fclose(f) && ok;
+        ok = ok && !rename(t, card_path);
+        if (ok) card_done = n; else { fprintf(stderr, PORT_NAME ": cannot write %s\n", card_path); unlink(t); card_when = ms_() + 5000; }
+    }
+    pthread_mutex_unlock(&card_mx);
+    return ok;
+}
+static void *card_writer(void *x)
+{
+    (void)x;
+    for (;; usleep(200000)) if (card_seq != card_done && ms_() - card_when > 1000) card_told = dc_card_flush() ? 1 : 2;
+    return 0;
+}
+static void save_block(uint32_t at, uint32_t n) { (void)at, (void)n; card_when = ms_(); card_seq++; }
+static int card_kind = -1;
+static void card_open(int kind)                  /* 0 this game's, 1 the shared one, 2 the picked file */
+{
+    const char *own = getenv("VMU_FILE"), *all = getenv("VMU_SHARED"), *pick = getenv("VMU_PICK"); char q[1024] = ""; struct stat st;
+    if (own && *own) snprintf(card_path, sizeof card_path, "%s.bin", own); else snprintf(card_path, sizeof card_path, "%s/vmu.bin", port_save_dir());
+    if (kind == 1 && all && *all) snprintf(card_path, sizeof card_path, "%s.bin", all);
+    if (kind == 2 && pick && *pick) {
+        FILE *f = fopen(pick, "rb"); if (f) { const size_t n = fread(q, 1, sizeof q - 1, f); q[n] = 0, fclose(f); }
+        char p[1100]; snprintf(p, sizeof p, "%s%s", q[0] == '/' ? "" : "/media/fat/", q);
+        if (q[0] && !stat(p, &st) && st.st_size == (long)sizeof card) snprintf(card_path, sizeof card_path, "%s", p);
+        else { fprintf(stderr, PORT_NAME ": no card of 128 KB picked (%s): this game's own\n", p); if (osd_say) osd_say(q[0] ? "NOT A VMU FILE" : "NO VMU FILE CHOSEN"); }
+    }
+    FILE *f = fopen(card_path, "rb"); const size_t n = f ? fread(card, 1, sizeof card, f) : 0; if (f) fclose(f);
+    if (n != sizeof card) {
+        if (f) { char old[1300]; snprintf(old, sizeof old, "%s.damaged", card_path); rename(card_path, old); }      /* (never written over: it may be of use to somebody) */
+        format_card(), card_seq++, card_when = ms_();
+    }
+#ifdef PORT_HOTD2
+    if (un_on) un_from_card(card);
+#endif
+    card_kind = kind; fprintf(stderr, PORT_NAME ": memory card %s\n", card_path);
+}
+/* once a picture (aim.c): the OSD's lines. Another card: the console sees it pulled out for a second, as by hand */
+static int card_out;
+void dc_card_lines(void)
+{
+    static time_t seen; static int tick; const char *pick = getenv("VMU_PICK"); struct stat st;
+    if (card_told) { if (osd_say) osd_say(card_told == 1 ? "VMU SAVED" : "VMU NOT SAVED"); card_told = 0; }
+    if (card_out) card_out--;
+#ifdef PORT_HOTD2
+    un_picture();
+#endif
+    if (!aim_osd || aim_osd("vmu") < 0) return;
+    if (aim_osd_pressed && aim_osd_pressed("vmusave") && osd_say) osd_say(dc_card_flush() ? "VMU SAVED" : "VMU NOT SAVED");
+    int k = aim_osd("vmu"), other = k != card_kind;
+    if (k == 2 && pick && ++tick % 30 == 0 && !stat(pick, &st)) { if (seen && seen != st.st_mtime) other = 1; seen = st.st_mtime; }
+    if (other && dc_card_flush()) { card_open(k); card_out = 60; }
 }
 void dc_maple_init(void)
 {
-    const char *e = getenv("DC_MAPLE_LOG");
+    const char *e = getenv("DC_MAPLE_LOG"); pthread_t a;
     log_ = e ? atol(e) : 0;
     REG(0xA05F6CE8u) = 1;
-    snprintf(card_path, sizeof card_path, "%s/vmu.bin", port_save_dir());
-    FILE *f = fopen(card_path, "rb");
-    size_t n = f ? fread(card, 1, sizeof card, f) : 0;
-    if (f) fclose(f);
-    if (n != sizeof card) format_card(), save_block(0, sizeof card);
+    const int k = aim_osd ? aim_osd("vmu") : 0; card_open(k < 0 ? 0 : k);
+    if (!pthread_create(&a, 0, card_writer, 0)) pthread_detach(a);
 }
 
 /* a device's own words: what it is */
@@ -252,7 +364,7 @@ static int answer(int port, const uint32_t *in, uint32_t *out)
         }
         default: say = 0xFD;
         }
-    } else if (unit == 1 && port == 0) {
+    } else if (unit == 1 && port == 0 && !card_out) {
         const uint32_t f = in[1], at = swap32(in[2]), block = at & 0xFF, phase = at >> 16 & 0xFF;
         switch (cmd) {
         case 1: case 2: n = describe(o, F_CARD | F_LCD | F_CLOCK, 0x403F7E7Eu, 0x00100500u, 0x00410F00u, "Visual Memory", 0x7C, 0x82), say = cmd + 4; break;

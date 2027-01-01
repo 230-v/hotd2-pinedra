@@ -1,4 +1,4 @@
-/* von_mips.c (Virtual-On, 2026-12-28): smaller copies (mip levels) of the game's big textures, for the graphics core. The arena against Bradtos is drawn
+/* von_mips.c (2026-12-28): smaller copies (mip levels) of the game's big textures, for the graphics core. The arena against Bradtos is drawn
    with 256 x 256 and 512 x 512 textures without any: a floor far away then takes a texel here and a texel there, each a miss in the core's texture
    cache, and a frame took 19.7 ms where 16 are there. With levels 8.8 (tools/sim/gpu_variants.py, gpu_time.py: one saved frame).
 
@@ -36,6 +36,24 @@
 int von_mips = -1;
 static int kept;                                 /* compressed ones stay so: make_kept */
 static uint32_t d_squeezed = 1, least = 4;        /* the D adjust of compressed ones (4: the chip's own; 1: a level is used as late as can be), and the smallest side that gets levels (3: 64, 4: 128) */
+/* 2026-12-31 (the arcade House of the Dead 2): while the core is near its limit the smaller levels are used half a level sooner: chapter 3's street 17.3 -> 14.3 ms, under one V-blank.
+   On after two pictures over 14.8 ms, off after thirty under 11. VON_MIPS_MORE=0: never, 3: always (pnd_vr2.c tells the core's own time) */
+static volatile uint32_t d_more; static int more_way = -1;
+void von_mips_core(uint32_t us)
+{
+    static int over, under; static uint32_t most;
+    if (!most) { const char *e = getenv("VON_MIPS_MOST"); most = e && atoi(e) >= 2 ? (uint32_t)atoi(e) : 2; }
+    if (more_way < 0) { const char *e = getenv("VON_MIPS_MORE");
+#ifdef PORT_HOTD2A
+        more_way = e ? atoi(e) : 1;
+#else
+        more_way = e ? atoi(e) : 0;
+#endif
+        if (more_way == 3) d_more = 2; }
+    if (more_way != 1) return;
+    if (us > 14800) under = 0, over++; else if (us < 11000) over = 0, under++; else over = under = 0;
+    if (over >= (d_more ? 6 : 2) && d_more < most) d_more += 2, over = 0; else if (d_more && under >= 30) d_more -= 2, under = 0;
+}
 static int optimised = 1, squeezed;              /* squeezed: the compressed textures too */
 
 /* settings.cfg beside the program, the form of Pinedra Collection's: lines key=value */
@@ -54,7 +72,12 @@ static int chosen(const char *env, const char *key, const char *other)   /* is i
 }
 #if defined(__arm__) && PORT_VRAM_CORE == 0x01000000u
 #define VRAM64 ((uint8_t *)(uintptr_t)0xA4000000u)
+#ifdef PORT_HOTD2A
+#define N 256
+#define PIECES 1                                 /* a room is not closed whole, only the 32 KB pieces the game touches (at the window of chapter 1 3 MB went for 1 KB: 55 ms a picture on the core) */
+#else
 #define N 128
+#endif
 static uint32_t d_adjust = 4;                    /* VON_MIPS_D=1-15: 4 as the chip's own, less: later */
 #define KEEP 4                                   /* frames a copy no longer used stays: the core may still draw with it */
 extern unsigned long port_frames;
@@ -65,6 +88,8 @@ int pnd_vr2_on(void);
 static struct room { uint32_t at, end; int closed; } room[] = {
 #ifdef PORT_DC
     { 0x800000u, 0xC00000u, 0 }, { 0xC00000u, 0x1000000u, 0 }      /* the game has 8 MB and never sees these (machine.h) */
+#elif defined(PORT_HOTD2A)                    /* (arcade House of the Dead 2, 2026-12-30: every piece that is empty; each scene has its textures elsewhere, and what the game writes or draws with is its own from then on, by pieces: PIECES) */
+    { 0x8000u, GAME_HUD_TEX, 0 }     /* 0 itself means none */
 #else
     { 0xDC0000u, GAME_HUD_TEX, 0 }, { 0x610000u, 0x920000u, 0 }
 #endif
@@ -81,6 +106,7 @@ static struct tex {
     unsigned spoilt;                             /* how often its original was written: one that always is is left alone */
     uint32_t word[64];
     unsigned long again;                         /* no room: not before this picture once more */
+    int rough;                                   /* the maker's: made the quick way, to be made well when nothing else waits */
     unsigned long looked;                        /* the frame of the game thread's last look at the original */
 } tex[N];
 static uint8_t map_wrote[256];
@@ -110,7 +136,9 @@ static void spoil(struct tex *t)
 /* Lent pieces (2026-12-30). After a chapter's first minutes 456 of the 512 were the game's: it never empties what an earlier scene left, and the window of chapter 1 stood at 20
    pictures a second for want of room (from a state 36). So one the game has drawn with, but neither drawn with nor touched for LEND pictures, is lent to the maker: what
    is in it is kept in RAM and put back before the game draws with it, writes or reads there (every way there passes here), and a state takes it from RAM. */
-#define LEND 300
+/* 2026-12-31: 300 pictures were too many: from the start of a game the window's 80 textures found no room for six seconds (45 ms a picture on the core). VON_LEND_AGE=pictures; VON_LEND_NEW=1:
+   also pieces the game has filled but never drawn with; VON_LEND_AGAIN: how long one that found no room waits */
+static uint32_t lend_age = 90, lend_new = 1, lend_again = 20;       /* (no room 0 times then, none of 98 given back; the window 22 -> 43 pictures a second) */
 #define LENT_MAX 192
 static uint32_t drawn[512], touched[512];        /* the picture (from 1; 0 never) in which the game last did */
 static uint8_t lent[512];                        /* 0, or the place in back + 1 */
@@ -149,7 +177,7 @@ void von_mips_hold(int on) { if (von_mips == 1) { if (on) pthread_mutex_lock(&le
 static int idle(uint32_t k)
 {
     const uint32_t now = (uint32_t)port_frames + 1;
-    return gone[k] && !lent[k] && drawn[k] && now - drawn[k] > LEND && now - touched[k] > LEND;
+    return gone[k] && !lent[k] && (drawn[k] || (lend_new && touched[k])) && now - drawn[k] > lend_age && now - touched[k] > lend_age;
 }
 /* the maker: pieces for `size` bytes, those the game left longest ago; 1 when there are some */
 static int borrow(uint32_t size)
@@ -276,7 +304,7 @@ void von_mips_params(uint32_t *w, uint32_t n)
                 continue;
             }
         }
-        w[2] = (tsp & ~0xF00u) | (vq ? d_squeezed : d_adjust) << 8;
+        w[2] = (tsp & ~0xF00u) | (vq ? d_squeezed + d_more : d_adjust) << 8;
         w[3] = (tcw & (kept ? ~0x1FFFFFu : ~0x401FFFFFu)) | 0x80000000u | e->to >> 3;
         n_patched++;
     }
@@ -391,8 +419,67 @@ static uint8_t nearest(uint8_t (*code)[256], const uint8_t *b, int first)
     for (int l = 1; l < 8; l++) if (lo[l] < lo[m]) m = l;
     return (uint8_t)at[m];
 }
+/* 2026-12-31: the same with a fifth of the work: the blocks in the order of their brightness (all twelve or sixteen bytes added up), so only those about as bright are looked at, 40 at
+   first, then further out on the side where one could still be nearer: n differences that add up to D make at least D * D / n of squares. A texture took 40 ms of the second core and
+   by the clock 70 to 150, and chapter 3's street wants 75 of them at once: eight seconds with the core at 20 to 46 ms a picture. VON_MIPS_CHECK=1: both, compared */
+static uint8_t order[256]; static uint16_t bright[256]; static uint8_t start_at[4096 / 16 + 1];
+static void sort_blocks(uint8_t (*code)[256], uint8_t (*sorted)[256], int first)
+{
+    static uint16_t count[4097]; uint16_t sum[256];
+    memset(count, 0, sizeof count);
+    for (int k = 0; k < 256; k++) { uint32_t v = 0; for (int i = first; i < 16; i++) if (!first || (i & 3)) v += code[i][k]; sum[k] = (uint16_t)v, count[v + 1]++; }
+    for (int v = 0; v < 4096; v++) { count[v + 1] = (uint16_t)(count[v + 1] + count[v]); if (!(v & 15)) start_at[v >> 4] = (uint8_t)(count[v] > 255 ? 255 : count[v]); }
+    for (int k = 0; k < 256; k++) { const int at = count[sum[k]]++; order[at] = (uint8_t)k, bright[at] = sum[k]; }
+    for (int i = first; i < 16; i++) for (int k = 0; k < 256; k++) sorted[i][k] = code[i][order[k]];
+}
+#ifdef __ARM_NEON
+typedef struct { uint16x8_t best, where; } near_t;
+static inline __attribute__((always_inline)) near_t near_eight(uint8_t (*code)[256], const uint8x8_t *q, int k, int first, near_t r)
+{
+    uint16x8_t e = vdupq_n_u16(0), g = vdupq_n_u16(0);
+    for (int i = first; i < 16; i += first ? 4 : 2) {
+        const uint8x8_t a = vshr_n_u8(vabd_u8(q[i], vld1_u8(code[i] + k)), 2), b = vshr_n_u8(vabd_u8(q[i + 1], vld1_u8(code[i + 1] + k)), 2);
+        e = vmlal_u8(e, a, a), g = vmlal_u8(g, b, b);
+        if (first) { const uint8x8_t c = vshr_n_u8(vabd_u8(q[i + 2], vld1_u8(code[i + 2] + k)), 2); e = vmlal_u8(e, c, c); }
+    }
+    static const uint16_t count[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+    e = vaddq_u16(e, g);
+    const uint16x8_t less = vcltq_u16(e, r.best);
+    r.best = vminq_u16(e, r.best), r.where = vbslq_u16(less, vaddq_u16(vld1q_u16(count), vdupq_n_u16((uint16_t)k)), r.where);
+    return r;
+}
+#endif
+static uint8_t nearest_sorted(uint8_t (*code)[256], const uint8_t *b, int first, int rough)
+{
+    uint32_t v = 0; const uint32_t n = first ? 12 : 16;
+    for (int i = first; i < 16; i++) if (!first || (i & 3)) v += b[i];
+    int lo = (start_at[v >> 4] >> 3) - (rough ? 1 : 2), hi; if (lo < 0) lo = 0; hi = lo + (rough ? 2 : 5); if (hi > 32) lo -= hi - 32, hi = 32;
+    uint32_t best = 0xFFFFFFFF; int at = 0, a = lo, z = hi;
+#ifdef __ARM_NEON
+    uint8x8_t q[16]; for (int i = first; i < 16; i++) q[i] = vdup_n_u8(b[i]);
+    near_t r = { vdupq_n_u16(0xFFFF), vdupq_n_u16(0) };
+#endif
+    for (;;) {
+#ifdef __ARM_NEON
+        uint16_t L[8], W[8];
+        for (int k = a; k < z; k++) r = near_eight(code, q, 8 * k, first, r);
+        vst1q_u16(L, r.best), vst1q_u16(W, r.where); best = 0xFFFFFFFF;
+        for (int l = 0; l < 8; l++) if (L[l] < best) best = L[l], at = W[l];
+#else
+        for (int k = 8 * a; k < 8 * z; k++) { uint32_t e = 0; for (int i = first; i < 16; i++) { if (first && !(i & 3)) continue; const int d = abs(b[i] - code[i][k]) >> 2; e += (uint32_t)(d * d); } if (e < best) best = e, at = k; }
+#endif
+        if (rough) return order[at];
+        /* could one further out be nearer still? (a difference is cut to quarters: up to 3 lost in each) */
+        int d; uint32_t far;
+        d = lo > 0 ? (int)v - bright[8 * lo - 1] - 3 * (int)n : -1; far = lo > 0 && d > 0 ? (uint32_t)(d / 4) * (uint32_t)(d / 4) / n : 0;
+        if (lo > 0 && far < best) { z = lo, a = lo - 3 < 0 ? 0 : lo - 3, lo = a; continue; }
+        d = hi < 32 ? bright[8 * hi] - (int)v - 3 * (int)n : -1; far = hi < 32 && d > 0 ? (uint32_t)(d / 4) * (uint32_t)(d / 4) / n : 0;
+        if (hi < 32 && far < best) { a = hi, z = hi + 3 > 32 ? 32 : hi + 3, hi = z; continue; }
+        return order[at];
+    }
+}
 static uint32_t kept_size(uint32_t side) { uint32_t n = 2048; for (uint32_t s = 1; s <= side; s *= 2) n += s < 4 ? 1 : s * s / 4; return n; }
-static void make_kept(const struct tex *t, uint8_t *out, const uint8_t *packed)         /* out: kept_size, the blocks and then the levels, the smallest first */
+static void make_kept(const struct tex *t, uint8_t *out, const uint8_t *packed, int rough)         /* out: kept_size, the blocks and then the levels, the smallest first */
 {
     static uint16_t lv[256 * 256 * 4 / 3 + 64];
     static uint8_t code[16][256] __attribute__((aligned(16)));
@@ -400,6 +487,8 @@ static void make_kept(const struct tex *t, uint8_t *out, const uint8_t *packed) 
     uint16_t *to = lv; uint8_t *d = out + kept_size(t->side) - t->side * t->side / 4;
     memcpy(out, packed, 2048), memcpy(d, packed + 2048, t->side * t->side / 4);
     for (int k = 0; k < 256; k++) { uint8_t c[16]; open_block(c, cb + 4 * k, t->f); for (int i = 0; i < 16; i++) code[i][k] = c[i]; }
+    static uint8_t sorted[16][256] __attribute__((aligned(16))); static int check = -1, old; if (check < 0) check = getenv("VON_MIPS_CHECK") != 0, old = getenv("VON_MIPS_OLD") != 0;
+    const int f1 = t->f == 1; sort_blocks(code, sorted, f1); uint32_t n_all = 0, n_other = 0, e_old = 0, e_new = 0;
     uint16_t small[256];                         /* each block's own mean: the first smaller level */
     for (int k = 0; k < 256; k++) small[k] = mean(cb + 4 * k, t->f);
     for (uint32_t s = t->side / 2; s; s /= 2) {
@@ -410,10 +499,12 @@ static void make_kept(const struct tex *t, uint8_t *out, const uint8_t *packed) 
             uint8_t b[16]; uint16_t one[4] = { to[0], to[0], to[0], to[0] };
             const uint16_t *q = s == 1 ? one : to + 4 * i;
             if (i && s > 1 && !memcmp(q, q - 4, 8)) { d[i] = d[i - 1]; continue; }
-            open_block(b, q, t->f), d[i] = nearest(code, b, t->f == 1);
+            open_block(b, q, t->f), d[i] = old ? nearest(code, b, f1) : nearest_sorted(sorted, b, f1, rough);
+            if (check) { const uint8_t o = nearest(code, b, f1); n_all++, n_other += o != d[i]; for (int j = f1; j < 16; j++) { if (f1 && !(j & 3)) continue; const int x = abs(b[j] - code[j][o]) >> 2, y = abs(b[j] - code[j][d[i]]) >> 2; e_old += (uint32_t)(x * x), e_new += (uint32_t)(y * y); } }
         }
         from = to, to += s * s;
     }
+    if (check) fprintf(stderr, "mips check: %06X %u format %u: %u blocks, %u another one, squares %u, before %u\n", t->base, t->side, t->f, n_all, n_other, e_new, e_old);
 }
 /* VON_MIPS_TIME=1: each copy's time by the clock and the maker's own, us, up to four places in make */
 static struct { uint32_t wall, cpu; } mark_[6];
@@ -441,7 +532,12 @@ static void make(struct tex *t)
 #endif
     mark(1);
     if (!to) {
-        t->again = port_frames + 60;             /* (tried every 5 ms, and 150 of them: the second core did nothing else) */
+#ifdef PIECES
+        t->again = port_frames + lend_again;
+#else
+        t->again = port_frames + 60;
+#endif
+            /* (tried every 5 ms, and 150 of them: the second core did nothing else) */
                                                  /* what no frame has used for a second makes way */
         n_full++;
         for (int i = 0; i < N; i++) if (__atomic_load_n(&tex[i].state, __ATOMIC_ACQUIRE) == READY && port_frames - tex[i].used > 60) spoil(&tex[i]);
@@ -455,7 +551,9 @@ static void make(struct tex *t)
     memcpy((uint8_t *)got, VRAM64 + t->base, t->bytes);
     for (uint32_t i = 0; i < 64; i++) memcpy(&t->word[i], got + spot(t, i), 4);
     mark(2);
-    if (keep) make_kept(t, b, packed);
+    static int quick = -1; if (quick < 0) { const char *e = getenv("VON_MIPS_ROUGH"); quick = !(e && !atoi(e)); }
+    t->rough = keep && quick;
+    if (keep) make_kept(t, b, packed, t->rough);
     else if (t->vq) for (uint32_t i = 0; i < t->side * t->side / 4; i++) memcpy(b + off[k - 1] + 8 * i, packed + 8u * packed[2048 + i], 8);
     if (!keep) for (uint32_t s = t->side / 2, l = k - 1; l > 0; s /= 2, l--) {
         const uint8_t *from = b + off[l]; uint8_t *d = b + off[l - 1];
@@ -485,6 +583,32 @@ static void make(struct tex *t)
     if (lost || !same(t, 0, 1)) spoil(t);
     else if (__atomic_compare_exchange_n(&t->state, &was, READY, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) n_made++, made_bytes += size;
 }
+/* 2026-12-31: a scene's textures all want their copies at once, and until they have them the core draws at a third of the speed: so each is made the quick way first (only the sixteen blocks
+   nearest in brightness looked at), and well when none waits any more: the same levels over the first ones, in place. VON_MIPS_ROUGH=0: well at once */
+static int refine(struct tex *t)
+{
+    static uint8_t b[2048 + 512 * 512 / 3 + 64] __attribute__((aligned(64))), packed[2048 + 512 * 512 / 4] __attribute__((aligned(64)));
+    t->rough = 0;
+    if (!same(t, 0, 1)) return 0;
+    memcpy(packed, VRAM64 + t->base, t->bytes);
+    make_kept(t, b, packed, 0);
+    const uint32_t size = kept_size(t->side) - t->side * t->side / 4, to = t->to;      /* (the largest level is the original's own) */
+    if (__atomic_load_n(&t->state, __ATOMIC_ACQUIRE) != READY || !same(t, 0, 1)) return 0;
+    for (uint32_t at = 2048; at < size; ) {
+        uint32_t m = 0x2000 - ((to + at) & 0x1FFF); if (m > size - at) m = size - at;
+#ifdef PIECES
+        pthread_mutex_lock(&lend_lock);
+        if (gone[(to + at) >> 15]) { pthread_mutex_unlock(&lend_lock); return 0; }
+#endif
+        memcpy(VRAM64 + to + at, b + at, m);
+#ifdef PIECES
+        pthread_mutex_unlock(&lend_lock);
+#endif
+        at += m;
+    }
+    pnd_vr2_wc_drain();
+    return 1;
+}
 /* the maker's rank (VON_MIPS_RT=1): the lowest real-time one, under the worker's. As an ordinary thread it was given its turns over the worker by
    Linux's share for ordinary programs (50 ms of each second, in one piece) */
 static void make_rank(void)
@@ -507,11 +631,15 @@ static void *maker(void *arg)
     extern void pnd_place(int core, int realtime);
     (void)arg;
     pnd_place(1, 0);
+#ifdef PORT_HOTD2A
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), -15);    /* (2026-12-30) before MiSTer's main program, which polls without a pause: a copy took 0.3 s by the clock for 0.04 of work. Behind the worker and the sound (real-time) as before */
+#endif
     make_rank();
     for (;;) {
         struct timespec nap = { 0, 5000000 };
         nanosleep(&nap, 0);
         look_over();
+        int waiting = 0;
         for (int i = 0; i < N; i++) {
             struct tex *t = &tex[i];
             const int s = __atomic_load_n(&t->state, __ATOMIC_ACQUIRE);
@@ -519,7 +647,7 @@ static void *maker(void *arg)
 #ifdef PIECES
             if (s == WANTED && port_frames - t->used > 60) continue;     /* (not drawn with now) */
 #endif
-            if (s == WANTED) { pnd_ev(18, (int)(t->bytes >> 10)); make(t); pnd_ev(19, t->state); }
+            if (s == WANTED) { waiting = 1; pnd_ev(18, (int)(t->bytes >> 10)); make(t); pnd_ev(19, t->state); }
             else if (s == STALE && port_frames - t->stale_at > KEEP) {
                 t->size = 0;
                 if (t->spoilt < 8 || port_frames - t->stale_at > 1200) {
@@ -528,6 +656,7 @@ static void *maker(void *arg)
                 }
             } else if (s == READY && port_frames - t->used > 600) spoil(t);      /* (its place for others) */
         }
+        if (!waiting) for (int i = 0; i < N; i++) if (tex[i].rough && __atomic_load_n(&tex[i].state, __ATOMIC_ACQUIRE) == READY) { refine(&tex[i]); break; }      /* (one, then a look round) */
     }
     return 0;
 }
@@ -539,11 +668,14 @@ void von_mips_start(void)
     von_mips = e ? atoi(e) : 1;
     optimised = !chosen("VON_GRAPHICS", "graphics", "original");
     if ((e = getenv("VON_MIPS_D")) && atoi(e) > 0 && atoi(e) < 16) d_adjust = (uint32_t)atoi(e);
-#if defined(PORT_HOTD2)
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
     squeezed = 1;
 #endif
-#if defined(PORT_HOTD2)  /* (2026-12-30: chapter 1's axe zombies 18.8 -> 14.3 ms, the picture the same but for a softer distance) */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)  /* (2026-12-30: chapter 1's axe zombies 18.8 -> 14.3 ms, the picture the same but for a softer distance) */
     d_squeezed = 4;
+#endif
+#ifdef PORT_HOTD2A
+    kept = 1;
 #endif
     if ((e = getenv("VON_MIPS_KEPT"))) kept = atoi(e) != 0;
     if ((e = getenv("VON_MIPS_DVQ")) && atoi(e) > 0 && atoi(e) < 16) d_squeezed = (uint32_t)atoi(e);
@@ -555,6 +687,9 @@ void von_mips_start(void)
 #ifdef PIECES
     { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_setprotocol(&a, PTHREAD_PRIO_INHERIT); pthread_mutex_init(&lend_lock, &a); }
     lend_on = !((e = getenv("VON_LEND")) && atoi(e) == 0);
+    if ((e = getenv("VON_LEND_AGE")) && atoi(e) > 0) lend_age = (uint32_t)atoi(e);
+    if ((e = getenv("VON_LEND_NEW"))) lend_new = atoi(e) != 0;
+    if ((e = getenv("VON_LEND_AGAIN")) && atoi(e) > 0) lend_again = (uint32_t)atoi(e);
     if (von_mips == 1 && lend_on) back = malloc(sizeof *back * LENT_MAX);
 #endif
     if (von_mips == 1 && pthread_create(&t, 0, maker, 0) == 0) pthread_detach(t);

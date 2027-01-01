@@ -152,6 +152,14 @@ void naomi_inputs(int steer, int accel, int brake, unsigned buttons)
     coin_was = coin;
 }
 
+#ifdef PORT_HOTD2A
+static unsigned gun[4];
+void naomi_gun(int p, int x, int y, int off)
+{
+    const int in_ = !off && x >= 0 && x < 640 && y >= 0 && y < 480;
+    gun[2 * p] = in_ ? (unsigned)x * 0xFFFFu / 639 : 0, gun[2 * p + 1] = in_ ? (unsigned)y * 0xFFFFu / 479 : 0;
+}
+#endif
 
 /* --- the JVS I/O board ---------------------------------------------------------------------------------------------- */
 
@@ -222,6 +230,10 @@ static int jvs_message(const uint8_t *m, int len, uint8_t *out)
                 out[n++] = 1;
                 for (int ch = 0; ch < m[i + 1]; ch++) {
                     unsigned v = 0x8000u;
+#ifdef PORT_HOTD2A
+                    if (ch < 4) v = gun[ch];           /* the guns: player 1's x and y, player 2's; 0 looking away */
+                    { extern void aim_used(int); if (ch < 4 && !(ch & 1)) aim_used(ch >> 1); }
+#endif
                     out[n++] = (uint8_t)(v >> 8);
                     out[n++] = (uint8_t)v;
                 }
@@ -280,6 +292,12 @@ static void jvs_send(unsigned node, unsigned channel, const uint8_t *m, int len)
     if (n <= 0 || rx_len[channel] + n + 3 > (int)sizeof rx[0])
         return;
     uint8_t *p = rx[channel] + rx_len[channel];
+#ifdef PORT_HOTD2A                                     /* (its firmware is as Crazy Taxi's: no node) */
+    p[0] = 0; p[1] = (uint8_t)n;
+    memcpy(p + 2, ans, (size_t)n);
+    rx_len[channel] += n + 2;
+    return;
+#endif
     p[0] = 1;                                          /* this firmware's framing: the node first */
     p[1] = 0;                                          /* arrived well */
     p[2] = (uint8_t)n;
@@ -346,10 +364,12 @@ static void bridge_86(const uint8_t *d, int count)
         return;
     }
     unsigned sub = d[0], node = 0, channel = 0;
-    /* Virtual-On's firmware (the Kunoichi library's) has the BIOS's meanings: 0x13 keeps, 0x17 sends; the cases below are
+    /* another game's firmware (the Kunoichi library's) has the BIOS's meanings: 0x13 keeps, 0x17 sends; the cases below are
        named by Crazy Taxi's */
+#ifndef PORT_HOTD2A                                    /* (which has Crazy Taxi's meanings) */
     if (sub == 0x13 || sub == 0x17)
         sub ^= 0x13 ^ 0x17;
+#endif
     const uint8_t *m = 0;
     int len = 0;
     if (count >= 3) {
