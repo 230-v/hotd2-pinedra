@@ -3,25 +3,21 @@ pause      = Pause: Off, On
 reset      = Reset
 [Savestates]
 -
-stateto    = Savestates to SDCard: On, Off
+stateto    = Savestates to SD: On, Off
 slot       = Savestate Slot: 1, 2, 3, 4
 savestate  = Save state (Alt-F1)
 loadstate  = Restore state (F1)
 [Input]
--
 aim1       = Player 1: Auto, Pad, LightGun, Mouse
-crosshair1 = LGun P1 Crosshair: Auto, On, Off
-calibrate1 = LGun P1 Calibrate
--
+crosshair1 = P1 Crosshair: Auto, On, Off
+calibrate1 = P1 Calibrate
 aim2       = Player 2: Auto, Pad, LightGun, Mouse
-crosshair2 = LGun P2 Crosshair: Auto, On, Off
-calibrate2 = LGun P2 Calibrate
--
-aimspeed   = Aiming Speed: Normal, Slower, Faster, Fastest
+crosshair2 = P2 Crosshair: Auto, On, Off
+calibrate2 = P2 Calibrate
+aimspeed   = Aim Speed: Normal, Slower, Faster, Fastest
 [Cheats]
--
-blood      = Blood Colour: Original, Red
-chapter    = Start at Chapter: 1, 2, 3, 4, 5, 6
+blood      = Blood: Original, Red
+chapter    = Chapter: 1, 2, 3, 4, 5, 6
 invincible = Invincible: Off, On
 onehit     = One Hit Kills: Off, Some, All
 [Debug]
@@ -31,9 +27,11 @@ fps        = FPS Counter: Off, On
 -
 clock      = CPU Clock: 1000, 800, 1200
 [VMU]
--
 vmu        = VMU: This Game, Shared, My File
 vmufile    = My File: *.bin, *.vmu
 vmusave    = Save VMU
 [Cheats]
-unlock     = Unlock Everything: Off, On
+unlock     = Unlock All: Off, On
+[Input]
+padaim     = Pad Aims: Both, Analogue, D-pad
+border     = Sinden Border: Off, On
