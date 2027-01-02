@@ -21,21 +21,25 @@ This page is about the Dreamcast version; what is different in the arcade versio
 |---|---|---|---|
 | aim | stick or d-pad | move | point |
 | shoot, choose | A | left button | trigger |
-| reload | B or R | right button | shoot beside the picture |
+| reload | B or R | right button | shoot beside the picture, or the gun's right mouse button |
 | faster crosshair | X | | |
 | crosshair to the middle | L | | |
 | start, pause | Start | Start on the pad | Start |
 
 The second player joins with Start.
 
+**A Sinden light gun**: choose *Input*, *Sinden Border: On* for the white border its camera needs. The line only switches the border; what each player aims with stays as chosen in *Player 1* and *Player 2* (*Auto* finds the gun). MiSTer does not run the Sinden's own software: that has to be set up first. MiSTer cannot tell the mouse buttons of two guns apart and they count as player 1's, so with two guns set the second one's buttons to a joystick's.
+
+**A pad's stick and d-pad** both aim. The game has no dead zone for the stick; MiSTer has a small one of its own (`deadzone` in `MiSTer.ini`). *Pad Aims* leaves one of the two: *Analogue* or *D-pad*. On the Dreamcast version *Both* with *Pad* (or *Auto* without a gun) is the Dreamcast's own controller, with the game's own aiming; *Analogue* and *D-pad* move this port's crosshair.
+
 **The menu** (MiSTer's OSD, while the game runs; it needs Pinedra Collection's `pinedra` folder on the card)
 
 | Line | What it does |
 |---|---|
-| Input | what each player aims with, the crosshairs, a light gun's calibration (five shots), the aiming speed |
-| Cheats | *Blood Colour*, *Start at Chapter*, *Invincible*, *One Hit Kills* (*Some*: bosses keep their normal strength), *Unlock Everything*: all items in Original Mode, all of Training and Boss Mode's medals, Free Play in the game's options. Your own save is not changed by it. All off to begin with. |
+| Input | what each player aims with, the crosshairs, a light gun's calibration (five shots), the aiming speed, stick or d-pad, the white border for a Sinden gun |
+| Cheats | *Blood*, *Chapter*, *Invincible*, *One Hit Kills* (*Some*: bosses keep their normal strength), *Unlock All*: all items in Original Mode, all of Training and Boss Mode's medals, Free Play in the game's options. Your own save is not changed by it. All off to begin with. |
 | VMU | the memory card: *This Game* (a card of its own), *Shared* (one for all games that use it) or *My File*, a card image of yours. *Save VMU* writes it at once; the game's own saves are written by themselves a second later. |
-| Savestate Slot, Save state, Restore state | four save states. On a keyboard: Alt-F1 to F4 save, F1 to F4 restore. *Savestates to SDCard: Off* keeps them in memory only, until the MiSTer is switched off. |
+| Savestate Slot, Save state, Restore state | four save states. On a keyboard: Alt-F1 to F4 save, F1 to F4 restore. *Savestates to SD: Off* keeps them in memory only, until the MiSTer is switched off. |
 | FPS Counter | the frame rate, on the screen |
 | CPU Clock | the speed of the MiSTer's processor: 1000 MHz (the default), 800 or 1200. It changes at once, the game goes on. 1200 is not needed, and not every MiSTer is stable with it |
 | Pause | the game stands still until you switch it off again |
@@ -58,7 +62,7 @@ Start **house-of-the-dead-2-arcade** from the Scripts menu. At the first start i
 
 **Controls** as above, and **Y** puts in a coin: two credits a game, then Start.
 
-**The menu** is the same but for the memory card, which the arcade machine has not, and *Unlock Everything*. It also has the region (USA, Japan, Export, Australia, Korea; another choice starts the game again). Save states are in `savestates/Arcade`.
+**The menu** is the same but for the memory card, which the arcade machine has not, and *Unlock All*. It also has the region (USA, Japan, Export, Australia, Korea; another choice starts the game again). Save states are in `savestates/Arcade`.
 
 ## The arcade version: what to know
 

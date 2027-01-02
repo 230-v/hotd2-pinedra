@@ -94,7 +94,11 @@ static uint32_t port_keys_held(unsigned long frame);
 
 /* (2026-12-27) both sticks' dead zone, for all that reads them below. A stick within DEAD of its middle (of 127;
    a DualSense at rest reads about 3, -6) is at 0 exactly. PORT_STICKS=LX,LY,RX,RY: these values in the sticks' place (a test) */
+#if defined(PORT_HOTD2) || defined(PORT_HOTD2A)
+#define DEAD 0                                  /* a crosshair: every tilt counts (MiSTer's main program has the pad's own dead zone) */
+#else
 #define DEAD 24
+#endif
 static void stick(SDL_Gamepad *g, int right, int *x, int *y)
 {
     static int test = -1, t[4];
@@ -245,12 +249,14 @@ static void read_controller(void)
     if (k[SDL_SCANCODE_A]) l = 255;
     if (k[SDL_SCANCODE_S]) r = 255;
     { extern unsigned long port_frames; on |= port_keys_held(port_frames); }
+#ifndef PORT_HOTD2A                              /* (aim.c has the d-pad itself) */
     if (x == 0 && y == 0) {                      /* (the stick in its dead zone: the d-pad) */
         if (on & PDD_DGT_KL) x = -128;
         if (on & PDD_DGT_KR) x = 127;
         if (on & PDD_DGT_KU) y = -128;
         if (on & PDD_DGT_KD) y = 127;
     }
+#endif
     /* --press N: Start held for 10 frames from frame N (A from N + 120, Start again from N + 900 for the pause menu, then down), to test the input path unattended */
     extern unsigned long port_press_frame, port_frames;
     if (port_press_frame) {
@@ -322,9 +328,27 @@ static void read_controller(void)
             b &= NAOMI_IN_SERVICE | NAOMI_IN_TEST | NAOMI_IN_COIN;
             if (!(on & KEY_COIN)) b &= ~NAOMI_IN_COIN;
             if (on & PDD_DGT_TY) b = (b & ~NAOMI_IN_SERVICE) | NAOMI_IN_COIN;      /* Y a coin (X and B reload) */
+            /* player 2: the second gamepad, with its own coin button */
+            static SDL_Gamepad *second; static unsigned long looked; static const SDL_GamepadButton B2[] = { SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST,
+                SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT };
+            static const uint32_t A2[] = { AIM_A, AIM_B, AIM_X, AIM_START, AIM_UP, AIM_DOWN, AIM_LEFT, AIM_RIGHT };
+            uint32_t on2 = 0; int l2 = 0, r2 = 0;
+            if (second && !SDL_GamepadConnected(second)) SDL_CloseGamepad(second), second = 0;
+            if (!second && (!looked || port_frames - looked >= 60)) {
+                int n = 0; SDL_JoystickID *ids = SDL_GetGamepads(&n); looked = port_frames + 1;
+                for (int i = 0; ids && i < n && !second; i++) if (!SDL_GetGamepadFromID(ids[i])) second = SDL_OpenGamepad(ids[i]);
+                SDL_free(ids);
+            }
+            if (second) {
+                for (unsigned i = 0; i < sizeof B2 / sizeof B2[0]; i++) if (SDL_GetGamepadButton(second, B2[i])) on2 |= A2[i];
+                if (SDL_GetGamepadButton(second, SDL_GAMEPAD_BUTTON_NORTH)) b |= NAOMI_IN_COIN;
+                l2 = SDL_GetGamepadButton(second, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? 255 : SDL_GetGamepadAxis(second, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 128;
+                r2 = SDL_GetGamepadButton(second, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? 255 : SDL_GetGamepadAxis(second, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 128;
+                stick(second, 0, &x2, &y2);
+            }
             for (int i = 0; i < 2; i++) {
-                uint32_t held = i ? 0 : on & 0xFFFFu;
-                int there = !i, lt = i ? 0 : l, rt = i ? 0 : r;
+                uint32_t held = i ? on2 : on & 0xFFFFu;
+                int there = !i || second, lt = i ? l2 : l, rt = i ? r2 : r;
                 struct aim_out o;
                 aim_pad(i, &there, &held, i ? x2 : x, i ? y2 : y, &lt, &rt, &o);
                 naomi_gun(i, o.x, o.y, o.off);

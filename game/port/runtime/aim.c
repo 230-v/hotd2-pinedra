@@ -4,11 +4,14 @@
    - A gun: MiSTer's main program sends it as the player's left stick, -127..127 across what it was calibrated to (its own Lightgun Calibration), held at the edge when
      it looks off the screen: the outermost steps are "off the picture", as MiSTer's other cores take them (lightgun.sv). Then this layer's own calibration, five shots,
      kept for each player and picture shape in save/aim.cfg.
-   - The mouse and the stick move the crosshair; it stays inside the picture.
+     Its trigger may come as the mouse's left button (a Sinden's does, as MiSTer's main program sends it): mouse_gun().
+   - The mouse, the stick (no dead zone here: MiSTer's main program has the pad's) and the d-pad move the crosshair; it stays inside the picture.
+   - The white border a Sinden gun's camera looks for, drawn into the picture's edge: the OSD's line "border". It changes nothing else.
    - Reload: a shot off the picture, or the button: the gun looks away, then the trigger, as MiSTer's cores do it.
    The places are the picture's, not the screen's, and the crosshair is drawn into the game's picture: both hold at any shape or size. What a gun sees is the screen's:
    it needs its calibration again when the picture's shape changes (the analog picture's width, the OSD's, is followed).
-   Settings (environment, or name=value lines in save/aim.cfg): aim1, aim2 = auto, stick, gun, mouse; cross1, cross2 = auto (not for guns), on, off; aim_speed = 1..10.
+   Settings (environment, or name=value lines in save/aim.cfg): aim1, aim2 = auto, stick, gun, mouse; cross1, cross2 = auto (not for guns), on, off; aim_speed = 1..10;
+   aim_pad = both, stick, dpad (what of a pad aims); aim_border = off, on.
    Calibration: from the OSD, or hold reload and Start for a second in a menu. AIM_TEST=FILE: lines "frame type payload(hex)" as the core's input ring has them */
 #include <math.h>
 #include <stdint.h>
@@ -37,11 +40,13 @@ static struct player {
     int want, now, cross;                        /* the setting; what is used; the crosshair: -1 auto */
     int sx, sy, seen;                            /* the stick or gun, as sent */
     float x, y; int off;
+    int held;                                    /* the d-pad, for so many reads */
     int reload, was_reload, hold, out, rose, owe;
     cal c[8]; int n;
     unsigned long used;                          /* the game read this gun at that V-blank */
 } P[2] = { { .cross = -1, .x = 320, .y = 240 }, { .cross = -1, .x = 320, .y = 240 } };
-static int mouse_dx, mouse_dy, mouse_b, mouse_on, speed = 5, guns, ready;
+static int mouse_dx, mouse_dy, mouse_b, mouse_on, speed = 5, guns, ready, border;
+enum { BOTH, ONLY_STICK, ONLY_DPAD }; static int padaim;      /* what of a pad aims */
 static int calib = -1, step_, shots; static float cu[5], cv[5]; static float hit[8][2];
 static const float T[5][2] = { {320, 240}, {64, 48}, {576, 48}, {576, 432}, {64, 432} };
 
@@ -57,9 +62,11 @@ static int narrow(void) { const int w = pnd_vr2_option ? (int)(pnd_vr2_option() 
 static int word(const char *v, const char *const *w) { for (int i = 0; w[i]; i++) if (!strncmp(v, w[i], strlen(w[i]))) return i; return -1; }
 static void set(const char *k, const char *v)
 {
-    static const char *const D[] = { "auto", "stick", "gun", "mouse", "pad", 0 }, *const C[] = { "off", "on", 0 };
+    static const char *const D[] = { "auto", "stick", "gun", "mouse", "pad", 0 }, *const C[] = { "off", "on", 0 }, *const A[] = { "both", "stick", "dpad", 0 };
     const int p = k[strlen(k) - 1] == '2';
     if (!strncmp(k, "aim_speed", 9)) { const int s = atoi(v); if (s >= 1 && s <= 10) speed = s; }
+    else if (!strcmp(k, "aim_border")) border = word(v, C) == 1;
+    else if (!strcmp(k, "aim_pad")) { const int a = word(v, A); if (a >= 0) padaim = a; }
     else if (!strcmp(k, "aim1") || !strcmp(k, "aim2")) { const int d = word(v, D); if (d >= 0) P[p].want = d; }
     else if (!strcmp(k, "cross1") || !strcmp(k, "cross2")) P[p].cross = word(v, C);
     else if (!strcmp(k, "cal1") || !strcmp(k, "cal2")) {
@@ -70,22 +77,28 @@ static void set(const char *k, const char *v)
 static void path(char *b, size_t n) { snprintf(b, n, "%s/aim.cfg", port_save_dir()); }
 static void start(void)
 {
-    static const char *const K[] = { "aim1", "aim2", "cross1", "cross2", "aim_speed", 0 };
-    char b[1200], l[300];
+    static const char *const K[] = { "aim1", "aim2", "cross1", "cross2", "aim_speed", "aim_border", "aim_pad", 0 };
+    char b[1200], l[300], seen[8][64]; int known = 0;
     ready = 1;
     path(b, sizeof b);
     FILE *f = fopen(b, "r");
     while (f && fgets(l, sizeof l, f)) { char *e = strchr(l, '='); if (e) *e = 0, set(l, e + 1); }
     if (f) fclose(f);
     for (int i = 0; K[i]; i++) { const char *e = getenv(K[i]); if (e && *e) set(K[i], e); }
-    /* the guns MiSTer's main program knows by their numbers (its input.cpp) */
+    /* the guns MiSTer's main program knows by their numbers (its input.cpp). A gun is several devices here (mouse, keyboard, joystick): those at one USB place are one */
     f = fopen("/proc/bus/input/devices", "r");
     while (f && fgets(l, sizeof l, f)) {
-        unsigned v, d;
+        static int is; unsigned v, d;
+        if (l[0] == 'P' && is) {
+            char *w = strstr(l, "Phys="); int i = 0; is = 0;
+            if (w) w += 5, w[strcspn(w, "/\n")] = 0;
+            if (w && *w) { while (i < known && strncmp(seen[i], w, sizeof seen[i] - 1)) i++; if (i < known) continue; if (known < 8) snprintf(seen[known++], sizeof seen[0], "%s", w); }
+            guns++;
+        }
         const char *a = strstr(l, "Vendor="), *q = strstr(l, "Product=");
         if (l[0] != 'I' || !a || !q || sscanf(a + 7, "%x", &v) != 1 || sscanf(q + 8, "%x", &d) != 1) continue;
-        guns += (v == 0x0B9A && (d == 0x016A || d == 0x0800)) || (v == 0x2341 && d >= 0x8042 && d <= 0x8049) || (v == 0xD209 && d == 0x1601) || (v == 0x0483 && d >= 0x5750 && d <= 0x5753)
-             || (v == 0x1209 && d >= 1 && d <= 4) || ((v == 0x16C0 || v == 0x16D0) && (d == 0x0F01 || d == 0x0F02 || d == 0x0F38 || d == 0x0F39)) || v == 0x3673;
+        is = (v == 0x0B9A && (d == 0x016A || d == 0x0800)) || (v == 0x2341 && d >= 0x8042 && d <= 0x8049) || (v == 0xD209 && d == 0x1601) || (v == 0x0483 && d >= 0x5750 && d <= 0x5753)
+             || (v == 0x1209 && d >= 1 && d <= 4) || ((v == 0x16C0 || v == 0x16D0) && (d == 0x0F01 || d == 0x0F02 || d == 0x0F38 || d == 0x0F39)) || v == 0x3673 || v == 0xF143;      /* (the last: OpenFIRE) */
     }
     if (f) fclose(f);
     fprintf(stderr, "aim: %d light guns found\n", guns);
@@ -101,12 +114,12 @@ static void save(void)
         fprintf(f, "aim%d=%s\ncross%d=%s\n", p + 1, D[P[p].want], p + 1, P[p].cross < 0 ? "auto" : P[p].cross ? "on" : "off");
         for (int i = 0; i < P[p].n; i++) { const cal *c = &P[p].c[i]; fprintf(f, "cal%d=%x %d %f %f %f %f %f %f\n", p + 1, c->shape, c->narrow, c->a[0], c->a[1], c->a[2], c->a[3], c->a[4], c->a[5]); }
     }
-    fprintf(f, "aim_speed=%d\n", speed);
+    fprintf(f, "aim_speed=%d\naim_border=%s\naim_pad=%s\n", speed, border ? "on" : "off", padaim == ONLY_STICK ? "stick" : padaim == ONLY_DPAD ? "dpad" : "both");
     if (fclose(f) == 0) rename(t, b);
 }
 
 /* the game's lines in MiSTer's OSD (osd.txt, put there by its start script with Pinedra Collection's pinedra_osd.py; PND_OSD_MAP says where each one's bits are):
-   crosshair1, crosshair2, aim1, aim2, aimspeed, calibrate1, calibrate2. They go before aim.cfg's, and may change while the game runs */
+   crosshair1, crosshair2, aim1, aim2, aimspeed, calibrate1, calibrate2, padaim, border. They go before aim.cfg's, and may change while the game runs */
 static int osd_line(const char *name, int *bit, int *bits)
 {
     const char *m = getenv("PND_OSD_MAP");
@@ -133,12 +146,12 @@ int aim_osd_pressed(const char *name)
     const int hit = a[i].bit >= 0 && (now ^ a[i].was) >> a[i].bit & 1; a[i].was = now;
     return hit;
 }
-/* the player has the console's own controller: chosen, or "auto" without a light gun (AIM_TEST's made-up stick needs the layer) */
+/* the player has the console's own controller: chosen, or "auto" without a light gun; with the stick or the d-pad alone chosen it is this layer's (padaim) (AIM_TEST's made-up stick needs the layer) */
 int aim_as_pad(int p)
 {
     static int test = -1; if (test < 0) test = getenv("AIM_TEST") != 0;
     if (!ready) start();
-    return HAS_PAD && (P[p].want == PAD || (P[p].want == AUTO && guns <= p && !test));
+    return HAS_PAD && padaim == BOTH && (P[p].want == PAD || (P[p].want == AUTO && guns <= p && !test));
 }
 static void osd(void)
 {
@@ -156,6 +169,8 @@ static void osd(void)
         else if (i < 4) P[i - 2].want = HAS_PAD && (v & 3) == STICK ? PAD : v & 3;
         else speed = S[v & 3];
     }
+    if (!getenv("aim_border")) { const int v = aim_osd("border"); if (v >= 0) border = v == 1; }
+    if (!getenv("aim_pad")) { const int v = aim_osd("padaim"); if (v >= 0) padaim = v > ONLY_DPAD ? BOTH : v; }
     for (int i = 5; i < 7; i++) if (have >> i & 1 && (now ^ was) >> bit[i] & 1 && calib < 0 && !aim_as_pad(i - 5)) calib = i - 5, step_ = -1;
     was = now;
 }
@@ -247,6 +262,10 @@ static void calibration(int p, int trig, int again, int st)
     if (s) save(), calib = -1;
 }
 
+/* MiSTer's main program sends the buttons of most guns as the mouse's, all guns' together: they are player 1's gun's, or player 2's where player 1 aims with a pad. Not
+   where a player has the mouse itself */
+static int mouse_gun(int p) { return P[!p].want != MOUSE && (!p || P[0].want == STICK || P[0].want == PAD); }
+
 /* a player's controller as read (buttons as Dreamcast's: aim.h); what the game gets instead */
 void aim_pad(int p, int *there, uint32_t *on, int x, int y, int *l, int *r, struct aim_out *o)
 {
@@ -265,14 +284,25 @@ void aim_pad(int p, int *there, uint32_t *on, int x, int y, int *l, int *r, stru
         if (!gun && (dx != 0 || dy != 0 || mouse_b)) q->now = MOUSE;
         if (q->now == MOUSE) trig |= mouse_b & 1, again |= mouse_b >> 1 & 1, st |= mouse_b >> 2 & 1;
     }
+    if (gun && mouse_gun(p)) trig |= mouse_b & 1, again |= mouse_b >> 1 & 1, st |= mouse_b >> 2 & 1;
     if (*there || gun || mouse) *there = 1;
     if (q->now == GUN) from_gun(q);
     else {
-        const int far = q->sx * q->sx + q->sy * q->sy;
-        if (far >= 24 * 24) {                             /* the stick: slow near its middle, for small corrections */
-            const float d = sqrtf((float)far), k = (d > 127 ? 103 : d - 24) / 103, s = (0.25f + 0.75f * k) * k * (float)speed * 2.4f;
+        const int far = padaim == ONLY_DPAD ? 0 : q->sx * q->sx + q->sy * q->sy, still = !mouse || (dx == 0 && dy == 0);
+        if (far) {                                        /* the stick: from its very middle, slow there, for small corrections */
+            const float d = sqrtf((float)far), k = (d > 127 ? 127 : d) / 127, s = (0.25f + 0.75f * k) * k * (float)speed * 2.4f;
             q->x += (float)q->sx / d * s, q->y += (float)q->sy / d * s;
-            if (!mouse || (dx == 0 && dy == 0)) q->now = q->want == MOUSE ? MOUSE : STICK;
+            if (still && (far >= 24 * 24 || !mouse)) q->now = q->want == MOUSE ? MOUSE : STICK;      /* (a stick that rests a little off its middle does not take the mouse's place) */
+        }
+        /* the d-pad: a tap is a small step, held it gets faster. The OSD's "D-pad" takes a stick too, for an arcade stick that is one to MiSTer */
+        int h = 0, w = 0;
+        if (padaim != ONLY_STICK) h = !!(*on & AIM_RIGHT) - !!(*on & AIM_LEFT), w = !!(*on & AIM_DOWN) - !!(*on & AIM_UP);
+        if (padaim == ONLY_DPAD) { if (!h) h = (q->sx > 48) - (q->sx < -48); if (!w) w = (q->sy > 48) - (q->sy < -48); }
+        q->held = h || w ? q->held + 1 : 0;
+        if (q->held) {
+            const float s = (q->held > 20 ? 1 : 0.15f + 0.85f * (float)q->held / 20) * (float)speed * 1.6f * (h && w ? 0.7071f : 1);
+            q->x += (float)h * s, q->y += (float)w * s;
+            if (still) q->now = q->want == MOUSE ? MOUSE : STICK;
         }
         if (q->now == MOUSE) q->x += dx * (float)speed * 0.2f, q->y += dy * (float)speed * 0.2f;
         keep_in(q);
@@ -428,5 +458,10 @@ void aim_draw(void)
 #ifdef PORT_STATES
     { const char *t = calib < 0 ? state_say() : 0; if (t) drew = 1, colour(0xFFFFFFFFu), letters(412, t); }     /* (another game's picture ends at line 448, and a television hides the last ones) */
 #endif
+    if (border) {                                         /* as Pinedra's Hornet and HyperNG64 cores have it: 16 at the sides and below, 8 above, where the scores are, and 4 black inside it */
+        drew = 1;
+        colour(0xFF000000u), box(16, 8, 624, 12), box(16, 460, 624, 464), box(16, 12, 20, 460), box(620, 12, 624, 460);
+        colour(0xFFFFFFFFu), box(0, 0, 640, 8), box(0, 464, 640, 480), box(0, 8, 16, 464), box(624, 8, 640, 464);
+    }
     if (drew) { static const uint32_t end[8]; pvr_ta_write32(end); }
 }
